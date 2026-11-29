@@ -1,0 +1,306 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net (Default-Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function isSuperAdmin() {
+      return isSignedIn() && request.auth.token.email == 'foysalbhuiyan56@gmail.com';
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidDateStr(val) {
+      return val is string && val.size() <= 16 && val.matches('^\\d{4}-\\d{2}-\\d{2}$');
+    }
+
+    function hasLockedStaffPermissions(perms) {
+      return perms is map
+        && perms.get('action_delete_project', false) == false
+        && perms.get('action_copy_code_share', false) == false
+        && perms.get('tab_activity', false) == false
+        && perms.get('tab_settings', false) == false
+        && perms.get('action_upload', false) == false
+        && perms.get('action_edit_design', false) == false
+        && perms.get('action_download', false) == false;
+    }
+
+    function hasSafeNonAdminPermissions(perms) {
+      return perms is map
+        && perms.get('action_delete_project', false) == false
+        && perms.get('action_copy_code_share', false) == false
+        && perms.get('tab_activity', false) == false
+        && perms.get('tab_settings', false) == false;
+    }
+
+    function isValidUserProfile(data) {
+      return data is map
+        && data.keys().hasAll([
+          'uid',
+          'identifier',
+          'email',
+          'displayName',
+          'role',
+          'isSuperAdmin',
+          'status',
+          'clickPermissions',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid',
+          'identifier',
+          'email',
+          'phone',
+          'displayName',
+          'role',
+          'isSuperAdmin',
+          'status',
+          'clickPermissions',
+          'aiToolAccounts',
+          'createdAt',
+          'updatedAt',
+          'lastLoginAt'
+        ])
+        && isValidId(data.uid)
+        && data.identifier is string && data.identifier.size() >= 1 && data.identifier.size() <= 160
+        && data.email is string && data.email.size() <= 160
+        && (!('phone' in data) || (data.phone is string && data.phone.size() <= 40))
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
+        && data.role in ['Administrator', 'Designer', 'Editor', 'Reviewer', 'Approver', 'Viewer']
+        && data.isSuperAdmin is bool
+        && data.status in ['active', 'pending', 'revoked']
+        && data.clickPermissions is map
+        && (!('aiToolAccounts' in data) || (data.aiToolAccounts is map && data.aiToolAccounts.size() <= 300))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp
+        && (!('lastLoginAt' in data) || data.lastLoginAt is number);
+    }
+
+    function isValidAccessRequest(data) {
+      return data is map
+        && data.keys().hasAll([
+          'id',
+          'ownerUid',
+          'identifier',
+          'displayName',
+          'role',
+          'requestedWing',
+          'targetLabel',
+          'reason',
+          'status',
+          'dateStr',
+          'requestedAt',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'ownerUid',
+          'identifier',
+          'displayName',
+          'role',
+          'desiredRole',
+          'requestedWing',
+          'permissionKey',
+          'targetLabel',
+          'reason',
+          'status',
+          'dateStr',
+          'requestedAt',
+          'resolvedAt',
+          'resolvedBy',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.ownerUid)
+        && data.identifier is string && data.identifier.size() >= 1 && data.identifier.size() <= 160
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
+        && data.role in ['Designer', 'Editor', 'Reviewer', 'Approver', 'Viewer']
+        && (!('desiredRole' in data) || data.desiredRole in ['Designer', 'Editor', 'Reviewer', 'Approver', 'Viewer'])
+        && data.requestedWing is string && data.requestedWing.size() >= 1 && data.requestedWing.size() <= 64
+        && (!('permissionKey' in data) || data.permissionKey == null || (data.permissionKey is string && data.permissionKey.size() <= 64))
+        && data.targetLabel is string && data.targetLabel.size() >= 1 && data.targetLabel.size() <= 140
+        && data.reason is string && data.reason.size() >= 1 && data.reason.size() <= 500
+        && data.status in ['pending', 'approved', 'rejected', 'revoked']
+        && isValidDateStr(data.dateStr)
+        && data.requestedAt is number
+        && (!('resolvedAt' in data) || data.resolvedAt == null || data.resolvedAt is number)
+        && (!('resolvedBy' in data) || data.resolvedBy == null || (data.resolvedBy is string && data.resolvedBy.size() <= 120))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidWorkspaceConfig(data) {
+      return data is map
+        && data.keys().hasAll(['enabledTools', 'customFilters', 'updatedAt'])
+        && data.keys().hasOnly(['enabledTools', 'customFilters', 'customShareBaseUrl', 'updatedAt'])
+        && data.enabledTools is map
+        && data.customFilters is list
+        && data.customFilters.size() <= 100
+        && (data.customFilters.size() == 0 || data.customFilters[0] is map)
+        && (!('customShareBaseUrl' in data) || (data.customShareBaseUrl is string && data.customShareBaseUrl.size() <= 300))
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAuditLog(data) {
+      return data is map
+        && data.keys().hasAll([
+          'id',
+          'ownerUid',
+          'identifier',
+          'displayName',
+          'role',
+          'isSuperAdmin',
+          'pageTab',
+          'actionType',
+          'targetLabel',
+          'details',
+          'dateStr',
+          'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'ownerUid',
+          'identifier',
+          'displayName',
+          'role',
+          'isSuperAdmin',
+          'pageTab',
+          'actionType',
+          'targetLabel',
+          'details',
+          'dateStr',
+          'createdAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.ownerUid)
+        && data.identifier is string && data.identifier.size() >= 1 && data.identifier.size() <= 160
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
+        && data.role in ['Administrator', 'Designer', 'Editor', 'Reviewer', 'Approver', 'Viewer']
+        && data.isSuperAdmin is bool
+        && data.pageTab is string && data.pageTab.size() >= 1 && data.pageTab.size() <= 80
+        && data.actionType is string && data.actionType.size() >= 1 && data.actionType.size() <= 80
+        && data.targetLabel is string && data.targetLabel.size() <= 140
+        && data.details is string && data.details.size() <= 450
+        && isValidDateStr(data.dateStr)
+        && data.createdAt is timestamp;
+    }
+
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isSuperAdmin());
+      allow list: if isSuperAdmin();
+      allow create: if isSignedIn()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming())
+        && incoming().uid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          (isSuperAdmin() && incoming().isSuperAdmin == true && incoming().role == 'Administrator')
+          || (
+            incoming().isSuperAdmin == false
+            && incoming().role == 'Viewer'
+            && incoming().status == 'active'
+            && hasLockedStaffPermissions(incoming().clickPermissions)
+          )
+        );
+      allow update: if isSignedIn()
+        && isValidId(userId)
+        && isValidUserProfile(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (
+            isSuperAdmin()
+            && incoming().isSuperAdmin == existing().isSuperAdmin
+            && (incoming().isSuperAdmin == true || (incoming().role != 'Administrator' && hasSafeNonAdminPermissions(incoming().clickPermissions)))
+            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'phone', 'role', 'status', 'clickPermissions', 'aiToolAccounts', 'lastLoginAt', 'updatedAt'])
+          )
+          || (
+            isOwner(userId)
+            && incoming().email == existing().email
+            && incoming().role == existing().role
+            && incoming().isSuperAdmin == existing().isSuperAdmin
+            && incoming().status == existing().status
+            && incoming().clickPermissions == existing().clickPermissions
+            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'phone', 'aiToolAccounts', 'lastLoginAt', 'updatedAt'])
+          )
+        );
+      allow delete: if false;
+    }
+
+    match /accessRequests/{requestId} {
+      allow get: if isValidId(requestId) && isSignedIn() && (existing().ownerUid == request.auth.uid || isSuperAdmin());
+      allow list: if isSuperAdmin() || (isSignedIn() && resource.data.ownerUid == request.auth.uid);
+      allow create: if isSignedIn()
+        && isValidId(requestId)
+        && isValidAccessRequest(incoming())
+        && incoming().id == requestId
+        && incoming().ownerUid == request.auth.uid
+        && incoming().status == 'pending'
+        && (!('permissionKey' in incoming()) || incoming().permissionKey == null || !(incoming().permissionKey in ['action_delete_project', 'action_copy_code_share', 'tab_activity', 'tab_settings']))
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isSuperAdmin()
+        && isValidId(requestId)
+        && isValidAccessRequest(incoming())
+        && incoming().id == existing().id
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (existing().status == 'pending' && incoming().status in ['approved', 'rejected', 'revoked'])
+          || (existing().status == 'approved' && incoming().status == 'revoked')
+        )
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'resolvedAt', 'resolvedBy', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    match /workspaceConfig/{configId} {
+      allow get: if isSignedIn() && configId == 'global';
+      allow list: if false;
+      allow create, update: if isSuperAdmin()
+        && configId == 'global'
+        && isValidWorkspaceConfig(incoming())
+        && incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    match /auditLogs/{logId} {
+      allow get: if isValidId(logId) && isSuperAdmin();
+      allow list: if isSuperAdmin();
+      allow create: if isSignedIn()
+        && isValidId(logId)
+        && isValidAuditLog(incoming())
+        && incoming().id == logId
+        && incoming().ownerUid == request.auth.uid
+        && incoming().isSuperAdmin == isSuperAdmin()
+        && incoming().createdAt == request.time;
+      allow update, delete: if false;
+    }
+  }
+}

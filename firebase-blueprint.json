@@ -1,0 +1,282 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Cloud user identity, staff role, wing click permissions, and Free AI tool bindings.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID matching the document ID.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "identifier": {
+          "type": "string",
+          "description": "Primary normalized login identifier (email or phone).",
+          "maxLength": 160
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Verified user email address.",
+          "maxLength": 160
+        },
+        "phone": {
+          "type": "string",
+          "description": "Optional phone number.",
+          "maxLength": 40
+        },
+        "displayName": {
+          "type": "string",
+          "description": "User display name.",
+          "maxLength": 120
+        },
+        "role": {
+          "type": "string",
+          "enum": ["Administrator", "Designer", "Editor", "Reviewer", "Approver", "Viewer"],
+          "description": "Staff workspace role."
+        },
+        "isSuperAdmin": {
+          "type": "boolean",
+          "description": "True only for the verified workspace owner account."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["active", "pending", "revoked"],
+          "description": "Account activation state."
+        },
+        "clickPermissions": {
+          "type": "object",
+          "description": "Map of click permission keys to boolean access flags."
+        },
+        "aiToolAccounts": {
+          "type": "object",
+          "description": "Map of bound Free AI tool IDs to handle metadata."
+        },
+        "createdAt": {
+          "type": "object",
+          "description": "Server timestamp of profile creation."
+        },
+        "updatedAt": {
+          "type": "object",
+          "description": "Server timestamp of last profile update."
+        },
+        "lastLoginAt": {
+          "type": "number",
+          "description": "Epoch millisecond timestamp of last login."
+        }
+      },
+      "required": [
+        "uid",
+        "identifier",
+        "email",
+        "displayName",
+        "role",
+        "isSuperAdmin",
+        "status",
+        "clickPermissions",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "WingAccessRequest": {
+      "title": "WingAccessRequest",
+      "description": "User-submitted request for access to a specific studio wing or workflow action.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "identifier": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "role": {
+          "type": "string",
+          "enum": ["Designer", "Editor", "Reviewer", "Approver", "Viewer"]
+        },
+        "desiredRole": {
+          "type": "string",
+          "enum": ["Designer", "Editor", "Reviewer", "Approver", "Viewer"]
+        },
+        "requestedWing": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "permissionKey": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "targetLabel": {
+          "type": "string",
+          "maxLength": 140
+        },
+        "reason": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "approved", "rejected", "revoked"]
+        },
+        "dateStr": {
+          "type": "string",
+          "maxLength": 16,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "requestedAt": {
+          "type": "number"
+        },
+        "resolvedAt": {
+          "type": "number"
+        },
+        "resolvedBy": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "createdAt": {
+          "type": "object"
+        },
+        "updatedAt": {
+          "type": "object"
+        }
+      },
+      "required": [
+        "id",
+        "ownerUid",
+        "identifier",
+        "displayName",
+        "role",
+        "requestedWing",
+        "targetLabel",
+        "reason",
+        "status",
+        "dateStr",
+        "requestedAt",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "WorkspaceConfig": {
+      "title": "WorkspaceConfig",
+      "description": "Global workspace tool toggles, custom filters, and share base URL set by Super-Admin.",
+      "type": "object",
+      "properties": {
+        "enabledTools": {
+          "type": "object"
+        },
+        "customFilters": {
+          "type": "array"
+        },
+        "customShareBaseUrl": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "updatedAt": {
+          "type": "object"
+        }
+      },
+      "required": ["enabledTools", "customFilters", "updatedAt"]
+    },
+    "AuditLogEntry": {
+      "title": "AuditLogEntry",
+      "description": "Non-admin click, wing visit, and blocked-action security audit record.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "identifier": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "role": {
+          "type": "string",
+          "enum": ["Administrator", "Designer", "Editor", "Reviewer", "Approver", "Viewer"]
+        },
+        "isSuperAdmin": {
+          "type": "boolean"
+        },
+        "pageTab": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "actionType": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "targetLabel": {
+          "type": "string",
+          "maxLength": 140
+        },
+        "details": {
+          "type": "string",
+          "maxLength": 450
+        },
+        "dateStr": {
+          "type": "string",
+          "maxLength": 16,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "createdAt": {
+          "type": "object"
+        }
+      },
+      "required": [
+        "id",
+        "ownerUid",
+        "identifier",
+        "displayName",
+        "role",
+        "isSuperAdmin",
+        "pageTab",
+        "actionType",
+        "targetLabel",
+        "details",
+        "dateStr",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "User profiles keyed by Firebase Auth UID."
+    },
+    "/accessRequests/{requestId}": {
+      "schema": { "$ref": "#/entities/WingAccessRequest" },
+      "description": "Wing and sector access requests submitted by staff users."
+    },
+    "/workspaceConfig/{configId}": {
+      "schema": { "$ref": "#/entities/WorkspaceConfig" },
+      "description": "Global workspace tool toggles and custom filter definitions."
+    },
+    "/auditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLogEntry" },
+      "description": "Immutable activity and security block audit trail."
+    }
+  }
+}
