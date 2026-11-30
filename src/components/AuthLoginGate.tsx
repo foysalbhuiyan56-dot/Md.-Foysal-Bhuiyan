@@ -546,6 +546,44 @@ export const AuthLoginGate: React.FC<AuthLoginGateProps> = ({
             <div className="h-1.5 w-full bg-gradient-to-r from-blue-700 via-teal-600 to-emerald-700" />
 
             <div className="p-6 space-y-5">
+              {/* Portal Mode Filter / Switcher (User Access Default, Admin Filter) */}
+              {onSwitchPortal && (
+                <div className="grid grid-cols-2 gap-1 p-1 bg-slate-100 rounded-xl text-xs font-semibold">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setErrorMsg(null);
+                      setNoticeMsg(null);
+                      onSwitchPortal('user');
+                    }}
+                    className={`py-2 px-3 rounded-lg flex items-center justify-center gap-1.5 transition-colors ${
+                      portalMode === 'user'
+                        ? 'bg-white text-slate-900 shadow-xs border border-slate-200'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    <span className={`w-2 h-2 rounded-full ${portalMode === 'user' ? 'bg-emerald-600' : 'bg-slate-400'}`} />
+                    {language === 'bn' ? 'ইউজার অ্যাক্সেস (ডিফল্ট)' : 'User Access (Default)'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setErrorMsg(null);
+                      setNoticeMsg(null);
+                      onSwitchPortal('admin');
+                    }}
+                    className={`py-2 px-3 rounded-lg flex items-center justify-center gap-1.5 transition-colors ${
+                      portalMode === 'admin'
+                        ? 'bg-slate-900 text-white shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    <ShieldCheck className={`w-3.5 h-3.5 ${portalMode === 'admin' ? 'text-emerald-400' : 'text-slate-500'}`} />
+                    {language === 'bn' ? 'অ্যাডমিন পোর্টাল' : 'Admin Portal'}
+                  </button>
+                </div>
+              )}
+
               <div className="flex items-start justify-between gap-3">
                 <div>
                   <div className="text-base font-bold text-slate-900">
