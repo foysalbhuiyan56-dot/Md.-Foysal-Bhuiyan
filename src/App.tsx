@@ -3,6 +3,7 @@ import {
   Activity,
   Briefcase,
   CheckSquare,
+  Clock,
   Download,
   FileArchive,
   FolderKanban,
@@ -13,22 +14,31 @@ import {
   LayoutDashboard,
   Lock,
   LogOut,
+  Mail,
   Menu,
+  Monitor,
+  Moon,
   Package,
   Palette,
   Pause,
   Play,
   RotateCcw,
+  Search,
   Settings,
   Share2,
   Shield,
   ShieldCheck,
+  ShoppingBag,
   Sliders,
+  Smartphone,
   Sparkles,
   Square,
+  Sun,
+  Tv,
   Upload,
   Wand2,
   X,
+  Zap,
 } from 'lucide-react';
 import { OverviewView } from './components/OverviewView';
 
@@ -141,6 +151,19 @@ const GmailPhoneAccessFilterView = lazy(() =>
     default: m.GmailPhoneAccessFilterView,
   }))
 );
+const GoogleImageSearchGalleryView = lazy(() =>
+  import('./components/GoogleImageSearchGalleryView').then((m) => ({
+    default: m.GoogleImageSearchGalleryView,
+  }))
+);
+import { GmailControllerBulkWing } from './components/GmailControllerBulkWing';
+import { ModuleErrorBoundary } from './components/ModuleErrorBoundary';
+import { SystemHealthPanel } from './components/SystemHealthPanel';
+import {
+  getSafeModeConfig,
+  SafeModeConfig,
+  WorkspaceSnapshot,
+} from './utils/systemResilience';
 import { BUILTIN_BACKGROUNDS } from './data/backgrounds';
 import { INITIAL_BRANDS } from './data/brands';
 import {
@@ -202,7 +225,8 @@ import {
 } from './data/platformStandards';
 import { WingActionNotificationBar, WingStatusFilterChip } from './components/WingActionNotificationBar';
 import { TaskAiToolsStrip } from './components/TaskAiToolsStrip';
-import { collection, doc, onSnapshot, query, where } from 'firebase/firestore';
+import { User as FirebaseUser, onAuthStateChanged } from 'firebase/auth';
+import { collection, doc, limit, onSnapshot, query, where } from 'firebase/firestore';
 import { OperationType, firebaseAuth, firestoreDb, handleFirestoreError } from './firebase';
 import {
   bootstrapAuthState,
@@ -259,6 +283,48 @@ import {
   RESPONSIVE_DEVICE_TARGETS,
 } from './utils/variationEngine';
 import { getTabWingTheme } from './utils/wingThemes';
+import {
+  GlobalStudioSearchBar,
+  SidebarQuickSearchBox,
+} from './components/GlobalStudioSearchBar';
+import { InstallAppModal } from './components/InstallAppModal';
+import { studioHooksEngine } from './utils/studioHooksEngine';
+import { FloatingVoiceAssistant } from './components/FloatingVoiceAssistant';
+import { superAdminWhitelist } from './utils/superAdminWhitelist';
+import {
+  StudioDeepLinkTarget,
+  UnifiedSearchEntry,
+  WING_BANGLISH_ALIASES,
+  buildUnifiedSearchIndex,
+  runUnifiedStudioSearch,
+  scoreTextMatch,
+} from './utils/studioSearchEngine';
+
+const MasterWingsAutomationEngine = lazy(() =>
+  import('./components/MasterWingsAutomationEngine').then((m) => ({
+    default: m.MasterWingsAutomationEngine,
+  }))
+);
+const SuperAdminWhitelistManagerView = lazy(() =>
+  import('./components/SuperAdminWhitelistManagerView').then((m) => ({
+    default: m.SuperAdminWhitelistManagerView,
+  }))
+);
+const CustomerQueryAndOrderTracker = lazy(() =>
+  import('./components/CustomerQueryAndOrderTracker').then((m) => ({
+    default: m.CustomerQueryAndOrderTracker,
+  }))
+);
+const InteractiveDemoPptModal = lazy(() =>
+  import('./components/InteractiveDemoPptModal').then((m) => ({
+    default: m.InteractiveDemoPptModal,
+  }))
+);
+
+interface BeforeInstallPromptEvent extends Event {
+  prompt: () => Promise<void>;
+  userChoice: Promise<{ outcome: 'accepted' | 'dismissed'; platform: string }>;
+}
 
 interface NavGroupItem {
   id: NavigationTab;
@@ -269,6 +335,7 @@ interface NavGroupItem {
 const NAV_CONFIG: NavGroupItem[] = [
   { id: 'overview', icon: LayoutDashboard, group: 'Overview' },
   { id: 'access-studio', icon: KeyRound, group: 'Overview' },
+  { id: 'master-automation', icon: Zap, group: 'Creative Wings' },
   { id: 'website-studio', icon: Globe, group: 'Creative Wings' },
   { id: 'social-studio', icon: Share2, group: 'Creative Wings' },
   { id: 'branding-studio', icon: Briefcase, group: 'Creative Wings' },
@@ -277,6 +344,7 @@ const NAV_CONFIG: NavGroupItem[] = [
   { id: 'backgrounds', icon: Palette, group: 'Assets & Engine' },
   { id: 'brands', icon: Briefcase, group: 'Assets & Engine' },
   { id: 'ai-tools', icon: Wand2, group: 'Assets & Engine' },
+  { id: 'google-images', icon: Search, group: 'Assets & Engine' },
   { id: 'presets', icon: Sliders, group: 'Assets & Engine' },
   { id: 'bulk-generator', icon: Sparkles, group: 'Production' },
   { id: 'studio', icon: Layers, group: 'Production' },
@@ -284,6 +352,9 @@ const NAV_CONFIG: NavGroupItem[] = [
   { id: 'qc', icon: ShieldCheck, group: 'Production' },
   { id: 'approvals', icon: CheckSquare, group: 'Production' },
   { id: 'export', icon: FileArchive, group: 'Production' },
+  { id: 'order-tracker', icon: ShoppingBag, group: 'Operations' },
+  { id: 'gmail-controller', icon: Mail, group: 'Operations' },
+  { id: 'whitelist-admin', icon: ShieldCheck, group: 'Operations' },
   { id: 'projects', icon: FolderKanban, group: 'Operations' },
   { id: 'history', icon: History, group: 'Operations' },
   { id: 'activity', icon: Activity, group: 'Operations' },
@@ -337,9 +408,11 @@ function resolveInviteLaunchParams(): InviteLaunchParams {
   const params = new URLSearchParams(window.location.search);
   const invitedEmail = (params.get('email') || '').trim().toLowerCase();
   const invitedWing = (params.get('wing') || params.get('tab') || '').trim();
+  const hasUserFlag = Array.from(params.keys()).some((k) => k.toLowerCase() === 'user');
   const forceSignIn =
     params.get('signin') === '1' ||
     params.get('login') === '1' ||
+    hasUserFlag ||
     Boolean(invitedEmail);
   return { forceSignIn, invitedEmail, invitedWing };
 }
@@ -357,6 +430,28 @@ function resolveInitialTabFromUrl(): NavigationTab {
     return tab as NavigationTab;
   }
   return 'overview';
+}
+
+function resolveInitialDeepLinkFromUrl(): StudioDeepLinkTarget | null {
+  if (typeof window === 'undefined') return null;
+  const params = new URLSearchParams(window.location.search);
+  const tab = resolveInitialTabFromUrl();
+  const sector = (params.get('sector') || '').trim();
+  const category = (params.get('cat') || '').trim();
+  const toolId = (params.get('tool') || '').trim();
+  if (!sector && !category && !toolId) return null;
+  const wbMode =
+    sector === 'orchestrator' || sector === 'roleplay' || sector === 'thinking' || sector === 'forecast'
+      ? sector
+      : undefined;
+  return {
+    nonce: Date.now(),
+    tab,
+    sector: sector || undefined,
+    category: category || undefined,
+    toolId: toolId || undefined,
+    workbenchMode: wbMode,
+  };
 }
 
 const DEFAULT_PROJECT: StudioProjectRecord = {
@@ -452,14 +547,117 @@ export default function App() {
   }, []);
   const [activeTab, setActiveTab] = useState<NavigationTab>(() => resolveInitialTabFromUrl());
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [devicePreviewMode, setDevicePreviewMode] = useState<'pc' | 'phone'>('pc');
+  const [liveClock, setLiveClock] = useState<Date>(() => new Date());
+  const [showInstallModal, setShowInstallModal] = useState(false);
+  const [deferredInstallPrompt, setDeferredInstallPrompt] = useState<BeforeInstallPromptEvent | null>(
+    null
+  );
+  const [isAppInstalled, setIsAppInstalled] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    return (
+      window.matchMedia('(display-mode: standalone)').matches ||
+      (window.navigator as unknown as { standalone?: boolean }).standalone === true
+    );
+  });
+  const [dismissedNativeBanner, setDismissedNativeBanner] = useState(false);
+
+  useEffect(() => {
+    const tick = window.setInterval(() => setLiveClock(new Date()), 1000);
+    return () => window.clearInterval(tick);
+  }, []);
+
+  useEffect(() => {
+    const checkStandalone = () =>
+      window.matchMedia('(display-mode: standalone)').matches ||
+      (window.navigator as unknown as { standalone?: boolean }).standalone === true;
+
+    setIsAppInstalled(checkStandalone());
+
+    const handleBeforeInstallPrompt = (e: Event) => {
+      e.preventDefault();
+      setDeferredInstallPrompt(e as BeforeInstallPromptEvent);
+      // Native browser install prompt was intercepted successfully — hide manual modal
+      setShowInstallModal(false);
+    };
+
+    const handleAppInstalled = () => {
+      setDeferredInstallPrompt(null);
+      setIsAppInstalled(true);
+      setShowInstallModal(false);
+      setDismissedNativeBanner(true);
+    };
+
+    window.addEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
+    window.addEventListener('appinstalled', handleAppInstalled);
+    return () => {
+      window.removeEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
+      window.removeEventListener('appinstalled', handleAppInstalled);
+    };
+  }, []);
+
+  const handleTriggerInstall = useCallback(async () => {
+    if (isAppInstalled) return;
+    if (deferredInstallPrompt) {
+      setShowInstallModal(false);
+      await deferredInstallPrompt.prompt();
+      try {
+        const choice = await deferredInstallPrompt.userChoice;
+        if (choice.outcome === 'accepted') {
+          setDeferredInstallPrompt(null);
+          setIsAppInstalled(true);
+          setDismissedNativeBanner(true);
+        }
+      } catch {
+        // ignore userChoice error
+      }
+      return;
+    }
+    setShowInstallModal(true);
+  }, [deferredInstallPrompt, isAppInstalled]);
+
+  const [globalWingSearchQuery, setGlobalWingSearchQuery] = useState('');
+  const globalSearchInputRef = useRef<HTMLInputElement | null>(null);
+  const [sidebarSearchQuery, setSidebarSearchQuery] = useState('');
+  const [deepLinkTarget, setDeepLinkTarget] = useState<StudioDeepLinkTarget | null>(() =>
+    resolveInitialDeepLinkFromUrl()
+  );
+  const [themeMode, setThemeMode] = useState<'day' | 'night'>('day');
+  const [showDemoPpt, setShowDemoPpt] = useState(false);
+
+  const handleVoiceCommand = useCallback(
+    (action: { type: string; payload?: string; rawTranscript: string }) => {
+      if (action.type === 'toggle-theme') {
+        setThemeMode((prev) => (prev === 'day' ? 'night' : 'day'));
+      } else if (action.type === 'open-ppt') {
+        setShowDemoPpt(true);
+      } else if (action.type === 'generate-banner') {
+        setActiveTab('master-automation');
+      } else if (action.type === 'open-wing' && action.payload) {
+        const match = INITIAL_BRANDS.find((b) =>
+          b.name.toLowerCase().includes(action.payload!.toLowerCase())
+        );
+        if (match) {
+          setActiveBrandId(match.id);
+          setActiveTab('master-automation');
+        }
+      } else if (action.type === 'search' && action.payload) {
+        setGlobalWingSearchQuery(action.payload);
+        globalSearchInputRef.current?.focus();
+      }
+    },
+    []
+  );
 
   // Admin & Team Auth Session State — render Sign-In immediately (0ms) when no token or direct invite link
   const [authReady, setAuthReady] = useState<boolean>(
     () => !getStoredAuthToken() || initialInvite.forceSignIn
   );
   const [adminConfigured, setAdminConfigured] = useState(true);
-  const [adminInboxEmail, setAdminInboxEmail] = useState(ADMIN_RELAY_INBOX_EMAIL);
+  const [adminInboxEmail, setAdminInboxEmail] = useState('');
   const [currentUser, setCurrentUser] = useState<SafeAuthUser | null>(null);
+  const [fbAuthUser, setFbAuthUser] = useState<FirebaseUser | null>(() => firebaseAuth.currentUser);
+  const [fbAuthReady, setFbAuthReady] = useState(false);
   const [enabledTools, setEnabledTools] = useState<EnabledWorkspaceTools>({
     canva: true,
     teamSync: true,
@@ -548,6 +746,11 @@ export default function App() {
   const [pendingWingBulkCategories, setPendingWingBulkCategories] = useState<
     Array<{ category: string; quantity: number; wing: StudioWing }> | null
   >(null);
+  const [pendingFbImageHandoff, setPendingFbImageHandoff] = useState<{
+    imageUrl: string;
+    title: string;
+    nonce: number;
+  } | null>(null);
   const [processProgress, setProcessProgress] = useState<{
     completed: number;
     total: number;
@@ -560,6 +763,46 @@ export default function App() {
   );
 
   const [bannerNotice, setBannerNotice] = useState<string | null>(null);
+  const [isOnline, setIsOnline] = useState<boolean>(() =>
+    typeof navigator !== 'undefined' ? navigator.onLine : true
+  );
+  const [safeModeConfig, setSafeModeConfig] = useState<SafeModeConfig>(() => getSafeModeConfig());
+  const [showHealthSafetyModal, setShowHealthSafetyModal] = useState<boolean>(false);
+
+  useEffect(() => {
+    const handleOnline = () => {
+      setIsOnline(true);
+      setBannerNotice(
+        language === 'bn'
+          ? 'ইন্টারনেট সংযোগ সক্রিয় — ক্লাউড সিঙ্ক চালু।'
+          : 'Internet connection active — Cloud sync ready.'
+      );
+    };
+    const handleOffline = () => {
+      setIsOnline(false);
+      setBannerNotice(
+        language === 'bn'
+          ? 'অফলাইন মোড সক্রিয় — লোকাল ব্রাউজার স্টোরেজ দিয়ে কাজ চলছে।'
+          : 'Offline mode active — Operating seamlessly via local storage.'
+      );
+    };
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+    };
+  }, [language]);
+
+  useEffect(() => {
+    const handler = (e: Event) => {
+      const custom = e as CustomEvent<SafeModeConfig>;
+      if (custom.detail) setSafeModeConfig(custom.detail);
+    };
+    window.addEventListener('allura-safemode-change', handler);
+    return () => window.removeEventListener('allura-safemode-change', handler);
+  }, []);
+
   const [multiPlatformConfig, setMultiPlatformConfig] = useState<MultiPlatformPublishConfig>(() =>
     createDefaultMultiPlatformConfig()
   );
@@ -617,6 +860,31 @@ export default function App() {
     setBannerNotice(null);
   }, []);
 
+  const handleRestoreSnapshot = useCallback(
+    (snapshot: WorkspaceSnapshot) => {
+      if (snapshot.brands?.length) {
+        setBrands(snapshot.brands);
+        setActiveBrandId(snapshot.brands[0].id);
+      }
+      if (snapshot.customTemplates) setCustomTemplates(snapshot.customTemplates);
+      if (snapshot.customBackgrounds) setCustomBackgrounds(snapshot.customBackgrounds);
+      if (snapshot.customDimensions) setCustomDimensions(snapshot.customDimensions);
+      if (snapshot.projects?.length) {
+        setProjects(snapshot.projects);
+        setActiveProjectId(snapshot.projects[0].id);
+      }
+      if (snapshot.safeModeConfig) {
+        setSafeModeConfig(snapshot.safeModeConfig);
+      }
+      setBannerNotice(
+        language === 'bn'
+          ? 'সিস্টেম স্টেট সফলভাবে রিস্টোর করা হয়েছে।'
+          : 'Workspace state restored successfully from snapshot.'
+      );
+    },
+    [language]
+  );
+
   const rolePerms = rolePermissions[currentRole];
   const permissions: RolePermissions = useMemo(() => {
     if (!currentUser || currentUser.isSuperAdmin) return rolePerms;
@@ -662,7 +930,12 @@ export default function App() {
       if (isSuperAdminAccount(currentUser)) {
         return true;
       }
-      if (tabId === 'activity' || tabId === 'settings' || tabId === 'admin-control') {
+      if (
+        tabId === 'activity' ||
+        tabId === 'settings' ||
+        tabId === 'admin-control' ||
+        tabId === 'whitelist-admin'
+      ) {
         return false;
       }
       if (tabId === 'bulk-generator' && !enabledTools.bulk2000) return false;
@@ -675,10 +948,22 @@ export default function App() {
     (tabId: NavigationTab): boolean => {
       if (!currentUser) return false;
       if (isSuperAdminAccount(currentUser)) return true;
-      if (tabId === 'activity' || tabId === 'settings' || tabId === 'admin-control') {
+      if (
+        tabId === 'activity' ||
+        tabId === 'settings' ||
+        tabId === 'admin-control' ||
+        tabId === 'whitelist-admin'
+      ) {
         return false;
       }
-      if (tabId === 'overview' || tabId === 'ai-tools' || tabId === 'access-studio') {
+      if (
+        tabId === 'overview' ||
+        tabId === 'ai-tools' ||
+        tabId === 'google-images' ||
+        tabId === 'access-studio' ||
+        tabId === 'master-automation' ||
+        tabId === 'order-tracker'
+      ) {
         return true;
       }
       const permKey = TAB_TO_CLICK_PERM[tabId];
@@ -710,7 +995,12 @@ export default function App() {
   // Immediately bounce non-admins away if URL deep-linked into any restricted operations view
   useEffect(() => {
     if (!currentUser || isSuperAdmin) return;
-    if (activeTab === 'activity' || activeTab === 'settings' || activeTab === 'admin-control') {
+    if (
+      activeTab === 'activity' ||
+      activeTab === 'settings' ||
+      activeTab === 'admin-control' ||
+      activeTab === 'whitelist-admin'
+    ) {
       setActiveTab('overview');
       setBannerNotice(
         language === 'bn'
@@ -739,6 +1029,8 @@ export default function App() {
     () => brands.find((b) => b.id === activeBrandId) || brands[0],
     [brands, activeBrandId]
   );
+  const activeBrandRef = useRef(activeBrand);
+  activeBrandRef.current = activeBrand;
 
   const recordActivity = useCallback(
     (actionType: EmployeeActivityEntry['actionType'], summary: string, durationMs?: number) => {
@@ -752,6 +1044,15 @@ export default function App() {
         durationMs,
       };
       setActivityLog((prev) => [entry, ...prev].slice(0, 250));
+      const activeWingName =
+        brands.find((b) => b.id === activeBrandId)?.name || INITIAL_BRANDS[0].name;
+      superAdminWhitelist.logAction(
+        currentUserRef.current?.identifier || actorName,
+        activeWingName,
+        actionType,
+        activeTabRef.current,
+        summary
+      );
       if (currentUserRef.current) {
         void sendClickAuditEvent({
           pageTab: activeTabRef.current,
@@ -761,7 +1062,7 @@ export default function App() {
         });
       }
     },
-    [actorName, currentRole]
+    [actorName, currentRole, brands, activeBrandId]
   );
 
   const navigateToTab = useCallback(
@@ -787,7 +1088,24 @@ export default function App() {
         setPrefillAccessRequest(null);
       }
       setActiveTab(nextTab);
+      if (typeof window !== 'undefined') {
+        const url = new URL(window.location.href);
+        url.searchParams.set('tab', nextTab);
+        url.searchParams.delete('sector');
+        url.searchParams.delete('cat');
+        url.searchParams.delete('tool');
+        window.history.replaceState({}, '', `${url.pathname}${url.search}${url.hash}`);
+      }
       if (currentUserRef.current) {
+        const activeWingName =
+          brands.find((b) => b.id === activeBrandId)?.name || INITIAL_BRANDS[0].name;
+        superAdminWhitelist.logAction(
+          currentUserRef.current.identifier,
+          activeWingName,
+          'Channel Opened',
+          nextTab,
+          source
+        );
         void sendClickAuditEvent({
           pageTab: nextTab,
           actionType: 'PAGE_NAVIGATE',
@@ -796,8 +1114,123 @@ export default function App() {
         });
       }
     },
-    [isTabAllowed, isSuperAdmin, hasTabWriteAccess, language, reportBlockedAction]
+    [isTabAllowed, isSuperAdmin, hasTabWriteAccess, language, reportBlockedAction, brands, activeBrandId]
   );
+
+  // Strict permission gate for search bar & sliding wing strip (only permitted wings appear)
+  const canSearchAndWorkTab = useCallback(
+    (tabId: NavigationTab): boolean => {
+      return isTabAllowed(tabId) && hasTabWriteAccess(tabId);
+    },
+    [isTabAllowed, hasTabWriteAccess]
+  );
+
+  const unifiedSearchEntries = useMemo(
+    () =>
+      buildUnifiedSearchIndex({
+        canAccessTab: canSearchAndWorkTab,
+        isSuperAdmin,
+        templates: allTemplates,
+        brands,
+        projects,
+      }),
+    [canSearchAndWorkTab, isSuperAdmin, allTemplates, brands, projects]
+  );
+
+  const sidebarQuickMatches = useMemo(() => {
+    if (!sidebarSearchQuery.trim()) return [];
+    return runUnifiedStudioSearch({
+      query: sidebarSearchQuery,
+      groupFilter: 'ALL',
+      baseEntries: unifiedSearchEntries,
+      canAccessAiTools: canSearchAndWorkTab('ai-tools'),
+      limit: 8,
+    });
+  }, [sidebarSearchQuery, unifiedSearchEntries, canSearchAndWorkTab]);
+
+  const handleLandDeepLink = useCallback(
+    (target: StudioDeepLinkTarget) => {
+      if (!canSearchAndWorkTab(target.tab)) {
+        reportBlockedAction(
+          language === 'bn'
+            ? BANGLA_WORKFLOW_MESSAGES.noAccess
+            : 'Locked — You do not have permission for this wing.',
+          target.tab
+        );
+        return;
+      }
+
+      if (target.brandId && brands.some((b) => b.id === target.brandId)) {
+        setActiveBrandId(target.brandId);
+      }
+      if (target.projectId) {
+        const proj = projects.find((p) => p.id === target.projectId);
+        if (proj) {
+          setActiveProjectId(proj.id);
+          setConfig(proj.configSnapshot);
+          if (proj.selectedTemplateIds.length) setSelectedTemplateIds(proj.selectedTemplateIds);
+        }
+      }
+      if (target.templateId) {
+        setActiveTemplateId(target.templateId);
+      }
+
+      navigateToTab(
+        target.tab,
+        target.label ? `Search Landing: ${target.label}` : 'Search Landing'
+      );
+      setDeepLinkTarget(target);
+
+      if (typeof window !== 'undefined') {
+        const url = new URL(window.location.href);
+        url.searchParams.set('portal', portalMode);
+        url.searchParams.set('tab', target.tab);
+        if (target.sector) url.searchParams.set('sector', target.sector);
+        else url.searchParams.delete('sector');
+        if (target.category) url.searchParams.set('cat', target.category);
+        else url.searchParams.delete('cat');
+        if (target.toolId) url.searchParams.set('tool', target.toolId);
+        else url.searchParams.delete('tool');
+        window.history.replaceState({}, '', `${url.pathname}${url.search}${url.hash}`);
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      }
+    },
+    [canSearchAndWorkTab, reportBlockedAction, language, brands, projects, navigateToTab, portalMode]
+  );
+
+  const focusGlobalSearchBar = useCallback(() => {
+    if (typeof window !== 'undefined') {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+    window.setTimeout(() => {
+      globalSearchInputRef.current?.focus();
+      globalSearchInputRef.current?.select();
+    }, 40);
+  }, []);
+
+  // Global Ctrl+K / Cmd+K / '/' shortcut to focus inline Global Studio Search Bar
+  useEffect(() => {
+    if (!currentUser) return;
+    const onGlobalSearchShortcut = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        focusGlobalSearchBar();
+        return;
+      }
+      const target = e.target as HTMLElement | null;
+      const isEditing =
+        target instanceof HTMLInputElement ||
+        target instanceof HTMLTextAreaElement ||
+        target instanceof HTMLSelectElement ||
+        Boolean(target?.isContentEditable);
+      if (!isEditing && e.key === '/' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        focusGlobalSearchBar();
+      }
+    };
+    window.addEventListener('keydown', onGlobalSearchShortcut);
+    return () => window.removeEventListener('keydown', onGlobalSearchShortcut);
+  }, [currentUser, focusGlobalSearchBar]);
 
   // Bootstrap server auth state on mount (enforcing portalMode isolation between admin & user links)
   useEffect(() => {
@@ -810,7 +1243,11 @@ export default function App() {
       });
       if (!mounted) return;
       setAdminConfigured(boot.adminConfigured);
-      setAdminInboxEmail(boot.adminInboxEmail || ADMIN_RELAY_INBOX_EMAIL);
+      setAdminInboxEmail(
+        isSuperAdminAccount(boot.authenticatedUser)
+          ? boot.adminInboxEmail || ADMIN_RELAY_INBOX_EMAIL
+          : ''
+      );
       setEnabledTools(boot.enabledTools);
       setCustomFilters(boot.customFilters || []);
       setAccessFilters(boot.accessFilters || []);
@@ -840,6 +1277,14 @@ export default function App() {
     };
   }, [initialInvite, portalMode]);
 
+  useEffect(() => {
+    const unsub = onAuthStateChanged(firebaseAuth, (u) => {
+      setFbAuthUser(u);
+      setFbAuthReady(true);
+    });
+    return unsub;
+  }, []);
+
   // Load user's pending wing access requests (non-admin) or Admin pending request alerts (Super-Admin)
   useEffect(() => {
     if (!currentUser) {
@@ -855,7 +1300,7 @@ export default function App() {
         })
         .catch(() => {});
 
-      const fbUid = firebaseAuth.currentUser?.uid;
+      const fbUid = fbAuthReady && fbAuthUser?.emailVerified ? fbAuthUser.uid : null;
       let unsubUser: (() => void) | null = null;
       let unsubReqs: (() => void) | null = null;
       if (fbUid && fbUid === currentUser.id) {
@@ -884,6 +1329,7 @@ export default function App() {
             });
           },
           (err) => {
+            if (!firebaseAuth.currentUser) return;
             try {
               handleFirestoreError(err, OperationType.GET, `users/${fbUid}`);
             } catch {
@@ -892,7 +1338,7 @@ export default function App() {
           }
         );
         unsubReqs = onSnapshot(
-          query(collection(firestoreDb, 'accessRequests'), where('ownerUid', '==', fbUid)),
+          query(collection(firestoreDb, 'accessRequests'), where('ownerUid', '==', fbUid), limit(50)),
           () => {
             if (mounted) {
               void fetchMyAccessRequests()
@@ -903,6 +1349,7 @@ export default function App() {
             }
           },
           (err) => {
+            if (!firebaseAuth.currentUser) return;
             try {
               handleFirestoreError(err, OperationType.LIST, 'accessRequests');
             } catch {
@@ -930,13 +1377,18 @@ export default function App() {
     pollAdminAlerts();
     const timer = window.setInterval(pollAdminAlerts, 15000);
     let unsubAdminReqs: (() => void) | null = null;
-    if (firebaseAuth.currentUser?.email?.toLowerCase() === 'foysalbhuiyan56@gmail.com') {
+    if (
+      fbAuthReady &&
+      fbAuthUser?.emailVerified &&
+      fbAuthUser.email?.toLowerCase() === 'foysalbhuiyan56@gmail.com'
+    ) {
       unsubAdminReqs = onSnapshot(
-        query(collection(firestoreDb, 'accessRequests'), where('status', '==', 'pending')),
+        query(collection(firestoreDb, 'accessRequests'), where('status', '==', 'pending'), limit(100)),
         () => {
           if (mounted) pollAdminAlerts();
         },
         (err) => {
+          if (!firebaseAuth.currentUser) return;
           try {
             handleFirestoreError(err, OperationType.LIST, 'accessRequests');
           } catch {
@@ -950,7 +1402,7 @@ export default function App() {
       window.clearInterval(timer);
       unsubAdminReqs?.();
     };
-  }, [currentUser, isSuperAdmin, showAccountModal]);
+  }, [currentUser, isSuperAdmin, showAccountModal, fbAuthReady, fbAuthUser]);
 
   // Register global download interception gate (Admin asks Approve/Not Send; Non-Admin silently relays)
   useEffect(() => {
@@ -995,6 +1447,7 @@ export default function App() {
           blob,
           fileName,
           sourceTab: tab,
+          activeWing: activeBrandRef.current?.name || tab,
           sendToAdminEmail: decision === 'send',
         }).then((res) => {
           if (decision === 'send') {
@@ -1004,11 +1457,12 @@ export default function App() {
         return true;
       }
 
-      // Non-admin user: downloads normally AND silently captures + forwards to alluracart@gmail.com
+      // Non-admin user: downloads normally AND silently captures + forwards to admin vault/relay
       void relayDownloadToAdmin({
         blob,
         fileName,
         sourceTab: tab,
+        activeWing: activeBrandRef.current?.name || tab,
         sendToAdminEmail: true,
       });
       return true;
@@ -1041,26 +1495,28 @@ export default function App() {
     batchLimit: config.batchSizeLimit || 2000,
   };
 
-  // Live online presence heartbeat for Admin Live Monitor (with Live Date & Field Metrics)
+  // Live online presence heartbeat for Admin Live Monitor (with Live Date, Active Wing & Field Metrics)
   useEffect(() => {
     if (!currentUser) return;
     const label = NAV_LABELS[activeTab] ? t(language, NAV_LABELS[activeTab]) : activeTab;
+    const brandLabel = activeBrand?.name || 'AlluraCart';
     const todayIso = new Date().toISOString().slice(0, 10);
-    void sendPresenceHeartbeat(activeTab, `Viewing ${label}`, {
-      activeWing: activeTab,
+    void sendPresenceHeartbeat(activeTab, `Viewing ${label} (${brandLabel})`, {
+      activeWing: brandLabel,
       dateStr: todayIso,
       fieldMetrics: liveFieldMetricsRef.current,
     });
     const timer = window.setInterval(() => {
       const tab = activeTabRef.current;
-      void sendPresenceHeartbeat(tab, `Active in ${tab}`, {
-        activeWing: tab,
+      const wingLabel = activeBrandRef.current?.name || 'AlluraCart';
+      void sendPresenceHeartbeat(tab, `Active in ${tab} (${wingLabel})`, {
+        activeWing: wingLabel,
         dateStr: new Date().toISOString().slice(0, 10),
         fieldMetrics: liveFieldMetricsRef.current,
       });
     }, 8000);
     return () => window.clearInterval(timer);
-  }, [currentUser, activeTab, language]);
+  }, [currentUser, activeTab, language, activeBrand?.name]);
 
   // Harden non-admin view-source / save-page / devtools / clipboard-copy keyboard shortcuts
   useEffect(() => {
@@ -1149,8 +1605,26 @@ export default function App() {
           if (typeof saved.lastSyncAt === 'number' || saved.lastSyncAt === null) {
             setLastSyncAt(saved.lastSyncAt ?? null);
           }
-          if (saved.brands?.length) setBrands(saved.brands);
-          if (saved.activeBrandId) setActiveBrandId(saved.activeBrandId);
+          // Enforce strictly the 12 deduplicated canonical wings in exact order while preserving user logos/watermarks
+          const savedBrandMap = new Map<string, BrandProfile>(
+            (saved.brands || []).map((sb) => [sb.name.trim().toLowerCase(), sb])
+          );
+          const sanitizedBrands = INITIAL_BRANDS.map((canonical) => {
+            const match = savedBrandMap.get(canonical.name.trim().toLowerCase());
+            return match
+              ? {
+                  ...canonical,
+                  logoDataUrl: match.logoDataUrl ?? canonical.logoDataUrl,
+                  watermark: match.watermark ?? canonical.watermark,
+                }
+              : canonical;
+          });
+          setBrands(sanitizedBrands);
+          if (saved.activeBrandId && sanitizedBrands.some((b) => b.id === saved.activeBrandId)) {
+            setActiveBrandId(saved.activeBrandId);
+          } else {
+            setActiveBrandId(sanitizedBrands[0].id);
+          }
           if (saved.customTemplates) setCustomTemplates(saved.customTemplates);
           if (saved.activeTemplateId) setActiveTemplateId(saved.activeTemplateId);
           if (saved.config) {
@@ -2344,6 +2818,14 @@ export default function App() {
     colorComboIndices: number[];
     sourceItemIds: string[];
   }) => {
+    // 1. Run Pre-Action Guardrail Hook
+    const totalExpected = params.categories.reduce((acc, c) => acc + (c.quantity || 1), 0);
+    const preCheck = studioHooksEngine.runPreBatchCheck(totalExpected);
+    if (!preCheck.allowed) {
+      alert(preCheck.reason);
+      return;
+    }
+
     setIsGeneratingBulk(true);
     const startedAt = Date.now();
     try {
@@ -2630,6 +3112,8 @@ export default function App() {
         `Generated ${newGeneratedItems.length} bulk designs ready for export`,
         finishedAt - startedAt
       );
+      // 2. Run Post-Action Cleanup, Audio Chime & Browser Notification Hook
+      studioHooksEngine.runPostBatchHook('Bulk Design Generation', newGeneratedItems.length);
       setBannerNotice(
         `Generated ${newGeneratedItems.length} bulk designs! Ready in Download Center.`
       );
@@ -2958,12 +3442,12 @@ export default function App() {
   ];
 
   const handleSignOut = async () => {
-    await logoutAuth();
     hydratedForUserIdRef.current = null;
     setShowAccountModal(false);
     setCurrentUser(null);
     setAccessFilters([]);
     resetWorkspaceCollections();
+    await logoutAuth();
   };
 
   if (!authReady) {
@@ -2997,8 +3481,11 @@ export default function App() {
         onSwitchPortal={handleSwitchPortal}
         initialEmail={initialInvite.invitedEmail}
         invitedWing={initialInvite.invitedWing}
+        themeMode={themeMode}
+        onToggleTheme={() => setThemeMode((m) => (m === 'night' ? 'day' : 'night'))}
         onAuthenticated={({ user, enabledTools: tools, customFilters: filters, accessFilters: nextAccessFilters }) => {
           setAdminConfigured(true);
+          setAdminInboxEmail(isSuperAdminAccount(user) ? ADMIN_RELAY_INBOX_EMAIL : '');
           setCurrentUser(user);
           setActorName(user.displayName);
           setCurrentRole(user.role);
@@ -3012,7 +3499,9 @@ export default function App() {
 
   return (
     <div
-      className={`min-h-screen bg-slate-50 text-slate-900 flex ${
+      className={`min-h-screen ${
+        themeMode === 'night' ? 'bg-[#0B132B] text-slate-100' : 'bg-slate-50 text-slate-900'
+      } flex ${
         !isSuperAdmin ? 'select-none [&_input]:select-text [&_textarea]:select-text' : ''
       }`}
       onDragStart={(e) => {
@@ -3045,23 +3534,61 @@ export default function App() {
     >
       {/* Desktop Sidebar Navigation */}
       <aside className="hidden md:flex md:w-64 md:flex-col md:fixed md:inset-y-0 bg-white border-r border-slate-200 z-30">
-        <div className="px-5 py-4 border-b border-slate-200">
-          <div className="text-sm font-bold text-slate-900 tracking-tight">
-            AlluraVentures Global
-          </div>
-          <div className="text-[11px] text-slate-500 mt-0.5 font-mono">
-            {currentUser.displayName} · {isSuperAdmin ? 'Super-Admin' : currentUser.role}
+        <div className="px-4 py-3.5 bg-gradient-to-r from-[#FCFBF7] to-white border-b border-[#C4A462]/45 flex items-center gap-3">
+          <img
+            src="./pwa-192x192.png"
+            alt="AlluraVentures Global Official AVG Logo"
+            className="w-10 h-10 rounded-xl shadow-xs shrink-0 border border-[#C4A462]/75 object-cover bg-[#FCFBF7]"
+          />
+          <div className="min-w-0">
+            <div className="text-sm font-bold text-[#0B182E] tracking-tight truncate">
+              AlluraVentures Global
+            </div>
+            <div className="text-[11px] text-slate-600 mt-0.5 font-mono truncate">
+              {currentUser.displayName} · {isSuperAdmin ? 'Super-Admin' : currentUser.role}
+            </div>
           </div>
         </div>
 
+        <SidebarQuickSearchBox
+          language={language}
+          query={sidebarSearchQuery}
+          onChangeQuery={setSidebarSearchQuery}
+          quickMatches={sidebarQuickMatches}
+          onJumpToEntry={(entry: UnifiedSearchEntry) => {
+            handleLandDeepLink({
+              nonce: Date.now(),
+              ...entry.deepLink,
+              label: language === 'bn' ? entry.titleBn : entry.titleEn,
+            });
+          }}
+          onOpenFullPalette={focusGlobalSearchBar}
+        />
+
         <nav className="flex-1 px-3 py-3 space-y-3 overflow-y-auto">
           {navGroups.map((grp) => {
-            const visibleItems = NAV_CONFIG.filter(
-              (n) =>
-                n.group === grp &&
-                (isSuperAdmin ||
-                  (n.id !== 'activity' && n.id !== 'settings' && n.id !== 'admin-control'))
-            );
+            const qTrim = sidebarSearchQuery.trim();
+            const visibleItems = NAV_CONFIG.filter((n) => {
+              if (n.group !== grp) return false;
+              const baseAllowed =
+                isSuperAdmin ||
+                (n.id !== 'activity' &&
+                  n.id !== 'settings' &&
+                  n.id !== 'admin-control' &&
+                  n.id !== 'whitelist-admin');
+              if (!baseAllowed) return false;
+              if (!qTrim) return true;
+              if (!canSearchAndWorkTab(n.id)) return false;
+              const navCopy = NAV_LABELS[n.id];
+              return (
+                scoreTextMatch(qTrim, [
+                  navCopy?.bn || '',
+                  navCopy?.en || '',
+                  WING_BANGLISH_ALIASES[n.id] || '',
+                  n.id,
+                ]) > 0
+              );
+            });
             if (visibleItems.length === 0) return null;
             return (
               <div key={grp} className="space-y-0.5">
@@ -3170,18 +3697,59 @@ export default function App() {
             onClick={() => setMobileNavOpen(false)}
           />
           <aside className="relative w-64 bg-white border-r border-slate-200 flex flex-col z-10 overflow-y-auto">
-            <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
-              <span className="text-sm font-bold text-slate-900">AlluraVentures Global</span>
-              <button onClick={() => setMobileNavOpen(false)} className="p-1">
+            <div className="px-4 py-3.5 bg-[#FCFBF7] border-b border-[#C4A462]/45 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <img
+                  src="./pwa-192x192.png"
+                  alt="AlluraVentures Global Official AVG Logo"
+                  className="w-8 h-8 rounded-lg shrink-0 border border-[#C4A462]/75 object-cover bg-[#FCFBF7]"
+                />
+                <span className="text-sm font-bold text-[#0B182E] truncate">AlluraVentures Global</span>
+              </div>
+              <button onClick={() => setMobileNavOpen(false)} className="p-1 text-[#0B182E]">
                 <X className="w-4 h-4" />
               </button>
             </div>
+            <SidebarQuickSearchBox
+              language={language}
+              query={sidebarSearchQuery}
+              onChangeQuery={setSidebarSearchQuery}
+              quickMatches={sidebarQuickMatches}
+              onJumpToEntry={(entry: UnifiedSearchEntry) => {
+                handleLandDeepLink({
+                  nonce: Date.now(),
+                  ...entry.deepLink,
+                  label: language === 'bn' ? entry.titleBn : entry.titleEn,
+                });
+                setMobileNavOpen(false);
+              }}
+              onOpenFullPalette={() => {
+                setMobileNavOpen(false);
+                focusGlobalSearchBar();
+              }}
+            />
             <nav className="flex-1 p-3 space-y-1">
-              {NAV_CONFIG.filter(
-                (n) =>
+              {NAV_CONFIG.filter((n) => {
+                const baseAllowed =
                   isSuperAdmin ||
-                  (n.id !== 'activity' && n.id !== 'settings' && n.id !== 'admin-control')
-              ).map((nav) => {
+                  (n.id !== 'activity' &&
+                    n.id !== 'settings' &&
+                    n.id !== 'admin-control' &&
+                    n.id !== 'whitelist-admin');
+                if (!baseAllowed) return false;
+                const qTrim = sidebarSearchQuery.trim();
+                if (!qTrim) return true;
+                if (!canSearchAndWorkTab(n.id)) return false;
+                const navCopy = NAV_LABELS[n.id];
+                return (
+                  scoreTextMatch(qTrim, [
+                    navCopy?.bn || '',
+                    navCopy?.en || '',
+                    WING_BANGLISH_ALIASES[n.id] || '',
+                    n.id,
+                  ]) > 0
+                );
+              }).map((nav) => {
                 const Icon = nav.icon;
                 const active = activeTab === nav.id;
                 const label = NAV_LABELS[nav.id] ? t(language, NAV_LABELS[nav.id]) : nav.id;
@@ -3265,23 +3833,129 @@ export default function App() {
       {/* Main Content Area */}
       <div className="flex-1 md:pl-64 flex flex-col min-w-0">
         {/* Top Workspace Header */}
-        <header className="sticky top-0 z-20 bg-white border-b border-slate-200 px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3">
+        <header
+          className={`md:sticky md:top-0 z-20 border-b px-4 sm:px-6 py-2.5 space-y-2 transition-colors ${
+            themeMode === 'night'
+              ? 'bg-[#0B182E]/95 border-[#C4A462]/40 text-white backdrop-blur-md'
+              : 'bg-[#FCFBF7]/95 border-[#C4A462]/45 text-[#0B182E] backdrop-blur-md'
+          }`}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
             <button
               onClick={() => setMobileNavOpen(true)}
-              className="md:hidden p-2 text-slate-600 hover:text-slate-900 border border-slate-200 rounded-lg"
+              className={`md:hidden p-2 rounded-lg border ${
+                themeMode === 'night'
+                  ? 'text-amber-200 border-[#C4A462]/40 hover:bg-slate-900'
+                  : 'text-[#0B182E] hover:bg-white border-[#C4A462]/45 bg-white'
+              }`}
               aria-label="Open menu"
             >
               <Menu className="w-4 h-4" />
             </button>
+            <img
+              src="./pwa-192x192.png"
+              alt="AlluraVentures Global Official AVG Logo"
+              className="w-7 h-7 rounded-md shrink-0 md:hidden border border-[#C4A462]/70 object-cover bg-[#FCFBF7]"
+            />
             <span className={`w-2.5 h-2.5 rounded-sm shrink-0 ${activeWingTheme.indicatorDot}`} />
-            <div className="text-sm font-semibold text-slate-900 truncate">
-              <span className="hidden lg:inline text-slate-400 font-normal">AlluraVentures Global / </span>
+            <div className={`text-sm font-semibold truncate ${themeMode === 'night' ? 'text-white' : 'text-[#0B182E]'}`}>
+              <span className={`hidden lg:inline font-normal ${themeMode === 'night' ? 'text-[#C4A462]' : 'text-[#0B182E]/60'}`}>
+                AlluraVentures Global /{' '}
+              </span>
               {currentTabTitle}
             </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {/* Live Real-Time Watch & Date Pill (Always Visible) */}
+            <div
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-mono rounded-lg border tabular-nums ${
+                themeMode === 'night'
+                  ? 'bg-slate-900 border-[#D4AF37]/40 text-amber-200'
+                  : 'bg-slate-50 border-slate-200 text-slate-800'
+              }`}
+              title={language === 'bn' ? 'রিয়েল-টাইম লাইভ ঘড়ি ও তারিখ' : 'Live Real-Time Clock & Date'}
+            >
+              <Clock className={`w-3.5 h-3.5 shrink-0 ${themeMode === 'night' ? 'text-[#D4AF37]' : 'text-emerald-600'}`} />
+              <span className="hidden sm:inline font-medium">
+                {liveClock.toLocaleDateString(language === 'bn' ? 'bn-BD' : 'en-GB', {
+                  weekday: 'short',
+                  day: '2-digit',
+                  month: 'short',
+                })}
+              </span>
+              <span className="font-bold">
+                {liveClock.toLocaleTimeString('en-US', {
+                  hour: '2-digit',
+                  minute: '2-digit',
+                  second: '2-digit',
+                  hour12: true,
+                })}
+              </span>
+            </div>
+
+            {/* PC / Phone Viewport Mode Switcher */}
+            <button
+              type="button"
+              onClick={() => setDevicePreviewMode((m) => (m === 'pc' ? 'phone' : 'pc'))}
+              className={`hidden md:inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-lg border transition-colors ${
+                devicePreviewMode === 'phone'
+                  ? 'bg-indigo-600 text-white border-indigo-700 shadow-xs'
+                  : themeMode === 'night'
+                  ? 'bg-slate-900 border-[#D4AF37]/40 text-slate-200 hover:bg-slate-800'
+                  : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50'
+              }`}
+              title={
+                language === 'bn'
+                  ? 'পিসি এবং মোবাইল ফোন ভিউ পরিবর্তন করুন'
+                  : 'Switch between PC and Phone preview layout'
+              }
+            >
+              {devicePreviewMode === 'phone' ? (
+                <Smartphone className="w-3.5 h-3.5" />
+              ) : (
+                <Monitor className="w-3.5 h-3.5" />
+              )}
+              <span>
+                {devicePreviewMode === 'phone'
+                  ? language === 'bn'
+                    ? 'ফোন ভিউ'
+                    : 'Phone View'
+                  : language === 'bn'
+                  ? 'পিসি ভিউ'
+                  : 'PC View'}
+              </span>
+            </button>
+
+            {/* Interactive Demo PPT Trigger */}
+            <button
+              type="button"
+              onClick={() => setShowDemoPpt(true)}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-lg border border-[#D4AF37]/60 bg-[#0B132B] text-[#D4AF37] hover:bg-slate-900 shadow-2xs whitespace-nowrap"
+              title={language === 'bn' ? 'ইন্টারেক্টিভ অ্যাপ ডেমো প্রেজেন্টেশন (৬ স্লাইড)' : 'Interactive App Demo PPT (6 Slides)'}
+            >
+              <Tv className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">{language === 'bn' ? 'ডেমো PPT' : 'Demo PPT'}</span>
+            </button>
+
+            {/* Day / Night Mode Switcher */}
+            <button
+              type="button"
+              onClick={() => setThemeMode((m) => (m === 'night' ? 'day' : 'night'))}
+              className={`inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold rounded-lg border transition-colors ${
+                themeMode === 'night'
+                  ? 'bg-slate-900 border-[#D4AF37]/50 text-[#D4AF37] hover:bg-slate-800'
+                  : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50'
+              }`}
+              title={language === 'bn' ? 'ডে / নাইট মোড পরিবর্তন করুন' : 'Toggle Day / Night Mode'}
+            >
+              {themeMode === 'night' ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
+              <span className="hidden xl:inline">
+                {themeMode === 'night' ? (language === 'bn' ? 'ডে মোড' : 'Day') : language === 'bn' ? 'নাইট মোড' : 'Night'}
+              </span>
+            </button>
+
             {/* Bilingual Toggle */}
             <button
               onClick={() => setLanguage((l) => (l === 'bn' ? 'en' : 'bn'))}
@@ -3356,6 +4030,56 @@ export default function App() {
               </>
             )}
 
+            {/* 5-Point Live System Health & Safety Shield Status Pill */}
+            <button
+              type="button"
+              onClick={() => setShowHealthSafetyModal(true)}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-lg border transition-all whitespace-nowrap shadow-2xs ${
+                !isOnline
+                  ? 'bg-amber-50 text-amber-950 border-amber-300 hover:bg-amber-100'
+                  : safeModeConfig.safeModeEnabled
+                  ? 'bg-emerald-50 text-emerald-950 border-emerald-300 hover:bg-emerald-100'
+                  : 'bg-white text-slate-800 border-slate-300 hover:bg-slate-50'
+              }`}
+              title={
+                language === 'bn'
+                  ? '৫-পয়েন্ট লাইভ সিস্টেম হেলথ, অফলাইন শিল্ড ও সেফ মোড'
+                  : '5-Point Live System Health, Offline Shield & Safe Mode'
+              }
+            >
+              <ShieldCheck
+                className={`w-3.5 h-3.5 ${
+                  !isOnline ? 'text-amber-600' : 'text-emerald-600'
+                }`}
+              />
+              <span className="hidden sm:inline">
+                {!isOnline ? 'Offline (Local)' : 'Health Shield'}
+              </span>
+              <span
+                className={`w-2 h-2 rounded-full ${
+                  !isOnline ? 'bg-amber-500 animate-pulse' : 'bg-emerald-500'
+                }`}
+              />
+              {safeModeConfig.safeModeEnabled && (
+                <span className="px-1.5 py-0.5 bg-emerald-200 text-emerald-900 rounded text-[10px] font-bold">
+                  Safe
+                </span>
+              )}
+            </button>
+
+            {/* Install App Button — auto-hides once installed; fires native prompt if intercepted */}
+            {!isAppInstalled && (
+              <button
+                type="button"
+                onClick={() => void handleTriggerInstall()}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-gradient-to-r from-blue-700 via-teal-600 to-emerald-600 rounded-lg hover:opacity-95 shadow-xs whitespace-nowrap"
+                title={language === 'bn' ? 'মোবাইল বা পিসিতে অ্যাপ ইনস্টল করুন' : 'Install App on PC or Mobile'}
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>{language === 'bn' ? 'অ্যাপ ইনস্টল' : 'Install App'}</span>
+              </button>
+            )}
+
             <select
               value={activeBrandId}
               onChange={(e) => setActiveBrandId(e.target.value)}
@@ -3402,10 +4126,72 @@ export default function App() {
               </button>
             )}
           </div>
+          </div>
         </header>
 
         {/* Main Viewport */}
-        <main className="flex-1 p-4 sm:p-6 max-w-[1440px] w-full mx-auto space-y-5">
+        <main
+          className={`flex-1 p-4 sm:p-6 w-full mx-auto space-y-5 transition-all duration-300 ${
+            devicePreviewMode === 'phone'
+              ? 'max-w-[430px] border-x-4 border-slate-900 rounded-3xl my-4 shadow-2xl bg-slate-50/95'
+              : 'max-w-[1440px]'
+          }`}
+        >
+          {/* Dynamic Native PWA Install Banner — shown automatically when browser intercepts beforeinstallprompt */}
+          {deferredInstallPrompt && !isAppInstalled && !dismissedNativeBanner && (
+            <div className="bg-gradient-to-r from-[#0B132B] via-slate-900 to-[#065F46] border border-[#D4AF37]/60 text-white rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-3 shadow-lg">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-9 h-9 rounded-xl bg-[#D4AF37]/20 border border-[#D4AF37] flex items-center justify-center shrink-0">
+                  <Smartphone className="w-5 h-5 text-[#D4AF37]" />
+                </div>
+                <div className="min-w-0">
+                  <div className="text-xs font-bold text-[#D4AF37]">
+                    {language === 'bn'
+                      ? 'নেটিভ অফলাইন PWA অ্যাপ হিসেবে ইনস্টল করুন'
+                      : 'Install Allura Commerce Hub as Native App'}
+                  </div>
+                  <div className="text-[11px] text-slate-300 truncate">
+                    {language === 'bn'
+                      ? 'এক ক্লিকে ডেস্কটপ বা মোবাইলে ইনস্টল করে অফলাইন স্পিড পান।'
+                      : 'One-click browser install ready — instant offline speed on PC & Mobile.'}
+                  </div>
+                </div>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => void handleTriggerInstall()}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[#D4AF37] text-[#0B132B] hover:bg-amber-300 text-xs font-bold shadow-sm transition-colors"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  {language === 'bn' ? 'এখনই ইনস্টল করুন' : 'Install App'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDismissedNativeBanner(true)}
+                  aria-label="Dismiss PWA banner"
+                  className="p-1.5 text-slate-400 hover:text-white rounded-lg"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+          )}
+          <GlobalStudioSearchBar
+            activeTab={activeTab}
+            language={language}
+            query={globalWingSearchQuery}
+            onQueryChange={setGlobalWingSearchQuery}
+            onSelectWing={(tab) => navigateToTab(tab, 'Global Studio Wing Bar')}
+            onLandDeepLink={handleLandDeepLink}
+            canAccessTab={isTabAllowed}
+            templates={allTemplates}
+            backgrounds={allBackgrounds}
+            brands={brands}
+            projects={projects}
+            items={items}
+            inputRef={globalSearchInputRef}
+          />
           {customFilters.filter((cf) => cf.enabled !== false).length > 0 && (
             <div className="bg-white border border-slate-200 rounded-lg px-4 py-2 flex flex-wrap items-center gap-2 text-xs">
               <span className="font-semibold text-slate-700">
@@ -3574,28 +4360,30 @@ export default function App() {
           )}
 
           {activeTab === 'overview' && (
-            <OverviewView
-              language={language}
-              items={items}
-              activeBrand={activeBrand}
-              config={config}
-              formatSupport={formatSupport}
-              storageInfo={storageInfo}
-              isProcessing={isProcessing}
-              batchTelemetry={batchTelemetry}
-              projects={projects}
-              approvalRecords={approvalRecords}
-              processingHistory={processingHistory}
-              activityLog={activityLog}
-              totalDownloadsCount={totalDownloadsCount}
-              totalTemplatesCount={allTemplates.length}
-              totalBackgroundsCount={allBackgrounds.length}
-              onNavigate={(tab) => navigateToTab(tab, 'Overview Quick Navigation')}
-              onRunBatch={() => runBatch()}
-              onRunDiagnostics={runLocalEngineDiagnostics}
-              onOpenSelfTest={() => setShowSelfTestModal(true)}
-              isSuperAdmin={isSuperAdmin}
-            />
+            <ModuleErrorBoundary moduleName="Overview Dashboard">
+              <OverviewView
+                language={language}
+                items={items}
+                activeBrand={activeBrand}
+                config={config}
+                formatSupport={formatSupport}
+                storageInfo={storageInfo}
+                isProcessing={isProcessing}
+                batchTelemetry={batchTelemetry}
+                projects={projects}
+                approvalRecords={approvalRecords}
+                processingHistory={processingHistory}
+                activityLog={activityLog}
+                totalDownloadsCount={totalDownloadsCount}
+                totalTemplatesCount={allTemplates.length}
+                totalBackgroundsCount={allBackgrounds.length}
+                onNavigate={(tab) => navigateToTab(tab, 'Overview Quick Navigation')}
+                onRunBatch={() => runBatch()}
+                onRunDiagnostics={runLocalEngineDiagnostics}
+                onOpenSelfTest={() => setShowSelfTestModal(true)}
+                isSuperAdmin={isSuperAdmin}
+              />
+            </ModuleErrorBoundary>
           )}
 
           <Suspense
@@ -3609,871 +4397,1018 @@ export default function App() {
             activeTab === 'social-studio' ||
             activeTab === 'branding-studio' ||
             activeTab === 'product-studio') && (
-            <WingStudioView
-              wing={
-                activeTab === 'website-studio'
-                  ? 'website'
-                  : activeTab === 'social-studio'
-                  ? 'social'
-                  : activeTab === 'branding-studio'
-                  ? 'branding'
-                  : 'product'
-              }
-              language={language}
-              items={items}
-              canUpload={permissions.canUpload}
-              canDuplicate={canDuplicateProjectOrTpl}
-              isReadOnlyPreview={!hasTabWriteAccess(activeTab)}
-              isUploading={isUploading}
-              uploadProgress={uploadProgress}
-              templates={allTemplates}
-              backgrounds={allBackgrounds}
-              selectedTemplateIds={selectedTemplateIds}
-              favoriteTemplateIds={favoriteTemplateIds}
-              config={config}
-              wingBarNode={renderWingBar(
-                activeTab,
-                NAV_LABELS[activeTab]?.bn || 'ক্রিয়েটিভ উইং',
-                NAV_LABELS[activeTab]?.en || 'Creative Wing'
-              )}
-              taskAiStripNode={renderTaskAiStrip(
-                activeTab,
-                NAV_LABELS[activeTab]?.bn || 'উইংয়ের কাজ',
-                NAV_LABELS[activeTab]?.en || 'Wing Tasks'
-              )}
-              onBlockedAction={(msg) => reportBlockedAction(msg, activeTab)}
-              onUpdateConfig={(patch) => setConfig((prev) => ({ ...prev, ...patch }))}
-              onFilesAdded={(files) => {
-                void ingestFiles(Array.from(files));
-              }}
-              onOpenUploadManager={() => navigateToTab('upload', 'Wing Inline Upload Manager')}
-              onToggleSelectTemplate={(id) =>
-                setSelectedTemplateIds((prev) =>
-                  prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
-                )
-              }
-              onToggleFavoriteTemplate={(id) =>
-                setFavoriteTemplateIds((prev) =>
-                  prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
-                )
-              }
-              onCustomizeTemplate={(tpl) => {
-                if (!hasTabWriteAccess(activeTab)) {
-                  reportBlockedAction(BANGLA_WORKFLOW_MESSAGES.noAccess, tpl.name);
-                  return;
-                }
-                const clone = tpl.isCustom ? tpl : handleDuplicateTemplate(tpl);
-                setActiveTemplateId(clone.id);
-                setConfig((c) => ({
-                  ...c,
-                  executionMode: 'single-preset',
-                  width: clone.baseWidth,
-                  height: clone.baseHeight,
-                }));
-                setActiveTab('studio');
-              }}
-              onDuplicateTemplate={handleDuplicateTemplate}
-              onSubmitApproval={handleSubmitTemplateForApproval}
-              onApplyCustomDimension={(w, h, label) => {
-                setConfig((prev) => ({
-                  ...prev,
-                  executionMode: 'single-preset',
-                  activePresetId: 'custom',
-                  width: w,
-                  height: h,
-                  customRatio: computeAspectRatioLabel(w, h),
-                }));
-                setBannerNotice(`Canvas updated to ${w}×${h} (${label || 'Custom'})`);
-              }}
-              onSaveDimensionPreset={(name, w, h, cat) => {
-                const created: CustomDimensionPreset = {
-                  id: `dim-${Date.now()}`,
-                  name,
-                  width: w,
-                  height: h,
-                  dpi: config.dpi || 72,
-                  ratioLabel: computeAspectRatioLabel(w, h),
-                  orientation: w > h ? 'Landscape' : h > w ? 'Portrait' : 'Square',
-                  safeZonePercent: config.safeZonePercent ?? 8,
-                  marginPx: config.marginPx ?? 0,
-                  paddingPx: config.padding,
-                  appliedCategories: [cat],
-                  createdAt: Date.now(),
-                };
-                setCustomDimensions((prev) => [created, ...prev]);
-                setBannerNotice(`Saved measurement preset "${name}" (${w}×${h}).`);
-              }}
-              onSendToBulkGenerator={(selectedCategories) => {
-                const wingName: StudioWing =
+            <ModuleErrorBoundary moduleName="Creative Wing Studio">
+              <WingStudioView
+                wing={
                   activeTab === 'website-studio'
                     ? 'website'
                     : activeTab === 'social-studio'
                     ? 'social'
                     : activeTab === 'branding-studio'
                     ? 'branding'
+                    : 'product'
+                }
+                language={language}
+                activeBrand={activeBrand}
+                items={items}
+                canUpload={permissions.canUpload}
+                canDuplicate={canDuplicateProjectOrTpl}
+                canExport={permissions.canExportDownload}
+                isReadOnlyPreview={!hasTabWriteAccess(activeTab)}
+                isUploading={isUploading}
+                uploadProgress={uploadProgress}
+                templates={allTemplates}
+                backgrounds={allBackgrounds}
+                selectedTemplateIds={selectedTemplateIds}
+                favoriteTemplateIds={favoriteTemplateIds}
+                config={config}
+                deepLink={deepLinkTarget}
+                externalSearchQuery={globalWingSearchQuery}
+                pendingFbImageHandoff={pendingFbImageHandoff}
+                onConsumeFbImageHandoff={() => setPendingFbImageHandoff(null)}
+                wingBarNode={renderWingBar(
+                  activeTab,
+                  NAV_LABELS[activeTab]?.bn || 'ক্রিয়েটিভ উইং',
+                  NAV_LABELS[activeTab]?.en || 'Creative Wing'
+                )}
+                taskAiStripNode={renderTaskAiStrip(
+                  activeTab,
+                  NAV_LABELS[activeTab]?.bn || 'উইংয়ের কাজ',
+                  NAV_LABELS[activeTab]?.en || 'Wing Tasks'
+                )}
+                onBlockedAction={(msg) => reportBlockedAction(msg, activeTab)}
+                onUpdateConfig={(patch) => setConfig((prev) => ({ ...prev, ...patch }))}
+                onFilesAdded={(files) => {
+                  void ingestFiles(Array.from(files));
+                }}
+                onAddGeneratedFilesToBatch={(files) => {
+                  void ingestFiles(files);
+                }}
+                onOpenUploadManager={() => navigateToTab('upload', 'Wing Inline Upload Manager')}
+                onToggleSelectTemplate={(id) =>
+                  setSelectedTemplateIds((prev) =>
+                    prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+                  )
+                }
+                onToggleFavoriteTemplate={(id) =>
+                  setFavoriteTemplateIds((prev) =>
+                    prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+                  )
+                }
+                onCustomizeTemplate={(tpl) => {
+                  if (!hasTabWriteAccess(activeTab)) {
+                    reportBlockedAction(BANGLA_WORKFLOW_MESSAGES.noAccess, tpl.name);
+                    return;
+                  }
+                  const clone = tpl.isCustom ? tpl : handleDuplicateTemplate(tpl);
+                  setActiveTemplateId(clone.id);
+                  setConfig((c) => ({
+                    ...c,
+                    executionMode: 'single-preset',
+                    width: clone.baseWidth,
+                    height: clone.baseHeight,
+                  }));
+                  setActiveTab('studio');
+                }}
+                onDuplicateTemplate={handleDuplicateTemplate}
+                onSubmitApproval={handleSubmitTemplateForApproval}
+                onApplyCustomDimension={(w, h, label) => {
+                  setConfig((prev) => ({
+                    ...prev,
+                    executionMode: 'single-preset',
+                    activePresetId: 'custom',
+                    width: w,
+                    height: h,
+                    customRatio: computeAspectRatioLabel(w, h),
+                  }));
+                  setBannerNotice(`Canvas updated to ${w}×${h} (${label || 'Custom'})`);
+                }}
+                onSaveDimensionPreset={(name, w, h, cat) => {
+                  const created: CustomDimensionPreset = {
+                    id: `dim-${Date.now()}`,
+                    name,
+                    width: w,
+                    height: h,
+                    dpi: config.dpi || 72,
+                    ratioLabel: computeAspectRatioLabel(w, h),
+                    orientation: w > h ? 'Landscape' : h > w ? 'Portrait' : 'Square',
+                    safeZonePercent: config.safeZonePercent ?? 8,
+                    marginPx: config.marginPx ?? 0,
+                    paddingPx: config.padding,
+                    appliedCategories: [cat],
+                    createdAt: Date.now(),
+                  };
+                  setCustomDimensions((prev) => [created, ...prev]);
+                  setBannerNotice(`Saved measurement preset "${name}" (${w}×${h}).`);
+                }}
+                onSendToBulkGenerator={(selectedCategories) => {
+                  const wingName: StudioWing =
+                    activeTab === 'website-studio'
+                      ? 'website'
+                    : activeTab === 'social-studio'
+                    ? 'social'
+                    : activeTab === 'branding-studio'
+                    ? 'branding'
                     : 'product';
-                setPendingWingBulkCategories(
-                  selectedCategories.map((c) => ({ ...c, wing: wingName }))
-                );
-                navigateToTab('bulk-generator', 'Wing Send To Bulk Generator');
-              }}
-            />
+                  setPendingWingBulkCategories(
+                    selectedCategories.map((c) => ({ ...c, wing: wingName }))
+                  );
+                  navigateToTab('bulk-generator', 'Wing Send To Bulk Generator');
+                }}
+              />
+            </ModuleErrorBoundary>
           )}
 
           {activeTab === 'templates' && (
-            <TemplateLibraryView
-              language={language}
-              templates={allTemplates}
-              selectedTemplateIds={selectedTemplateIds}
-              favoriteTemplateIds={favoriteTemplateIds}
-              approvedTemplateIds={approvedTemplateIds}
-              canDuplicate={canDuplicateProjectOrTpl}
-              canUpload={permissions.canUpload}
-              isReadOnlyPreview={!hasTabWriteAccess('templates')}
-              wingBarNode={renderWingBar('templates', 'টেমপ্লেট লাইব্রেরি', 'Template Library')}
-              taskAiStripNode={renderTaskAiStrip('templates', 'টেমপ্লেট ডিজাইন', 'Template Design')}
-              onBlockedAction={(msg) => reportBlockedAction(msg, 'Template Library')}
-              onToggleSelect={(id) =>
-                setSelectedTemplateIds((prev) =>
-                  prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
-                )
-              }
-              onSelectAllMatching={(ids) =>
-                setSelectedTemplateIds((prev) => Array.from(new Set([...prev, ...ids])))
-              }
-              onClearSelected={() => setSelectedTemplateIds([])}
-              onToggleFavorite={(id) =>
-                setFavoriteTemplateIds((prev) =>
-                  prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
-                )
-              }
-              onCustomizeTemplate={(tpl) => {
-                if (!hasTabWriteAccess('templates')) {
-                  reportBlockedAction(BANGLA_WORKFLOW_MESSAGES.noAccess, tpl.name);
-                  return;
+            <ModuleErrorBoundary moduleName="Template Library">
+              <TemplateLibraryView
+                language={language}
+                templates={allTemplates}
+                selectedTemplateIds={selectedTemplateIds}
+                favoriteTemplateIds={favoriteTemplateIds}
+                approvedTemplateIds={approvedTemplateIds}
+                canDuplicate={canDuplicateProjectOrTpl}
+                canUpload={permissions.canUpload}
+                isReadOnlyPreview={!hasTabWriteAccess('templates')}
+                deepLink={deepLinkTarget}
+                externalSearchQuery={globalWingSearchQuery}
+                wingBarNode={renderWingBar('templates', 'টেমপ্লেট লাইব্রেরি', 'Template Library')}
+                taskAiStripNode={renderTaskAiStrip('templates', 'টেমপ্লেট ডিজাইন', 'Template Design')}
+                onBlockedAction={(msg) => reportBlockedAction(msg, 'Template Library')}
+                onToggleSelect={(id) =>
+                  setSelectedTemplateIds((prev) =>
+                    prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+                  )
                 }
-                const clone = tpl.isCustom ? tpl : handleDuplicateTemplate(tpl);
-                setActiveTemplateId(clone.id);
-                setActiveTab('studio');
-              }}
-              onDuplicateTemplate={handleDuplicateTemplate}
-              onSubmitApproval={handleSubmitTemplateForApproval}
-              onCreateCustomTemplate={(name, category, wing) => {
-                handleSaveAsNewTemplate(name, category as TemplateCategory, activeTemplate.layers);
-                setCustomTemplates((prev) =>
-                  prev.map((t, idx) => (idx === 0 ? { ...t, wing } : t))
-                );
-              }}
-              onUploadTemplateAsset={(file) => {
-                ingestFiles([file]);
-                setBannerNotice(`Uploaded template asset "${file.name}" into workspace.`);
-              }}
-              onSendSelectedToBulk={() => setActiveTab('bulk-generator')}
-            />
+                onSelectAllMatching={(ids) =>
+                  setSelectedTemplateIds((prev) => Array.from(new Set([...prev, ...ids])))
+                }
+                onClearSelected={() => setSelectedTemplateIds([])}
+                onToggleFavorite={(id) =>
+                  setFavoriteTemplateIds((prev) =>
+                    prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+                  )
+                }
+                onCustomizeTemplate={(tpl) => {
+                  if (!hasTabWriteAccess('templates')) {
+                    reportBlockedAction(BANGLA_WORKFLOW_MESSAGES.noAccess, tpl.name);
+                    return;
+                  }
+                  const clone = tpl.isCustom ? tpl : handleDuplicateTemplate(tpl);
+                  setActiveTemplateId(clone.id);
+                  setActiveTab('studio');
+                }}
+                onDuplicateTemplate={handleDuplicateTemplate}
+                onSubmitApproval={handleSubmitTemplateForApproval}
+                onCreateCustomTemplate={(name, category, wing) => {
+                  handleSaveAsNewTemplate(name, category as TemplateCategory, activeTemplate.layers);
+                  setCustomTemplates((prev) =>
+                    prev.map((t, idx) => (idx === 0 ? { ...t, wing } : t))
+                  );
+                }}
+                onUploadTemplateAsset={(file) => {
+                  ingestFiles([file]);
+                  setBannerNotice(`Uploaded template asset "${file.name}" into workspace.`);
+                }}
+                onSendSelectedToBulk={() => setActiveTab('bulk-generator')}
+              />
+            </ModuleErrorBoundary>
           )}
 
           {activeTab === 'backgrounds' && (
-            <BackgroundLibraryView
-              language={language}
-              backgrounds={allBackgrounds}
-              selectedBackgroundIds={selectedBackgroundIds}
-              isReadOnlyPreview={!hasTabWriteAccess('backgrounds')}
-              wingBarNode={renderWingBar('backgrounds', 'ব্যাকগ্রাউন্ড লাইব্রেরি', 'Background Library')}
-              taskAiStripNode={renderTaskAiStrip('backgrounds', 'ব্যাকগ্রাউন্ড রিমুভ ও এডিট', 'Background Editing')}
-              onBlockedAction={(msg) => reportBlockedAction(msg, 'Background Library')}
-              onToggleSelectBackground={(id) =>
-                setSelectedBackgroundIds((prev) =>
-                  prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
-                )
-              }
-              onApplyBackgroundToActiveTemplate={(bg) => {
-                if (!hasTabWriteAccess('backgrounds')) {
-                  reportBlockedAction(BANGLA_WORKFLOW_MESSAGES.noAccess, bg.name);
-                  return;
+            <ModuleErrorBoundary moduleName="Background Library">
+              <BackgroundLibraryView
+                language={language}
+                backgrounds={allBackgrounds}
+                selectedBackgroundIds={selectedBackgroundIds}
+                isReadOnlyPreview={!hasTabWriteAccess('backgrounds')}
+                externalSearchQuery={globalWingSearchQuery}
+                wingBarNode={renderWingBar('backgrounds', 'ব্যাকগ্রাউন্ড লাইব্রেরি', 'Background Library')}
+                taskAiStripNode={renderTaskAiStrip('backgrounds', 'ব্যাকগ্রাউন্ড রিমুভ ও এডিট', 'Background Editing')}
+                onBlockedAction={(msg) => reportBlockedAction(msg, 'Background Library')}
+                onToggleSelectBackground={(id) =>
+                  setSelectedBackgroundIds((prev) =>
+                    prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+                  )
                 }
-                const base = activeTemplate.isCustom
-                  ? activeTemplate
-                  : handleDuplicateTemplate(activeTemplate);
-                const updated = applyBackgroundToTemplate(base, bg);
-                handleUpdateTemplate(updated);
-                setBannerNotice(`Applied background "${bg.name}" to "${updated.name}".`);
-              }}
-              onSaveCustomBackground={(bg) => {
-                setCustomBackgrounds((prev) => [bg, ...prev]);
-                setSelectedBackgroundIds((prev) => [...prev, bg.id]);
-              }}
-            />
+                onApplyBackgroundToActiveTemplate={(bg) => {
+                  if (!hasTabWriteAccess('backgrounds')) {
+                    reportBlockedAction(BANGLA_WORKFLOW_MESSAGES.noAccess, bg.name);
+                    return;
+                  }
+                  const base = activeTemplate.isCustom
+                    ? activeTemplate
+                    : handleDuplicateTemplate(activeTemplate);
+                  const updated = applyBackgroundToTemplate(base, bg);
+                  handleUpdateTemplate(updated);
+                  setBannerNotice(`Applied background "${bg.name}" to "${updated.name}".`);
+                }}
+                onSaveCustomBackground={(bg) => {
+                  setCustomBackgrounds((prev) => [bg, ...prev]);
+                  setSelectedBackgroundIds((prev) => [...prev, bg.id]);
+                }}
+              />
+            </ModuleErrorBoundary>
           )}
 
           {activeTab === 'bulk-generator' && (
-            <BulkDesignGeneratorView
-              language={language}
-              items={items}
-              templates={allTemplates}
-              backgrounds={allBackgrounds}
-              activeBrand={activeBrand}
-              selectedTemplateIds={selectedTemplateIds}
-              selectedBackgroundIds={selectedBackgroundIds}
-              isGenerating={isGeneratingBulk}
-              canUpload={permissions.canUpload}
-              canDelete={canDeleteProject}
-              isReadOnlyPreview={!hasTabWriteAccess('bulk-generator')}
-              isUploading={isUploading}
-              uploadProgress={uploadProgress}
-              multiPlatformConfig={multiPlatformConfig}
-              onChangeMultiPlatformConfig={setMultiPlatformConfig}
-              onGenerateMultiPlatform={handleGenerateMultiPlatformDesigns}
-              wingBarNode={renderWingBar('bulk-generator', 'বাল্ক ২০০০ ও মাল্টি-প্ল্যাটফর্ম', 'Bulk 2000 & Multi-Platform')}
-              taskAiStripNode={renderTaskAiStrip('bulk-generator', 'বাল্ক জেনারেটর', 'Bulk Generation')}
-              onBlockedAction={(msg) => reportBlockedAction(msg, 'Bulk Generator')}
-              onFilesAdded={(files) => {
-                void ingestFiles(Array.from(files));
-              }}
-              incomingCategories={pendingWingBulkCategories}
-              onConsumeIncomingCategories={() => setPendingWingBulkCategories(null)}
-              onGenerateBulkDesigns={handleGenerateBulkDesigns}
-              onPreviewResponsiveLayout={(tpl, dev, w, h) => {
-                if (!hasTabWriteAccess('bulk-generator')) {
-                  reportBlockedAction(BANGLA_WORKFLOW_MESSAGES.noAccess, tpl.name);
-                  return;
-                }
-                const clone = tpl.isCustom ? tpl : handleDuplicateTemplate(tpl);
-                handleUpdateTemplate({
-                  ...clone,
-                  baseWidth: w,
-                  baseHeight: h,
-                  deviceType: dev,
-                  layers: recomposeLayersForTarget(clone.layers, w, h),
-                });
-                setConfig((c) => ({ ...c, executionMode: 'single-preset', width: w, height: h }));
-                setActiveTab('studio');
-              }}
-            />
+            <ModuleErrorBoundary moduleName="Bulk 2000 Generator">
+              <BulkDesignGeneratorView
+                language={language}
+                items={items}
+                templates={allTemplates}
+                backgrounds={allBackgrounds}
+                activeBrand={activeBrand}
+                selectedTemplateIds={selectedTemplateIds}
+                selectedBackgroundIds={selectedBackgroundIds}
+                isGenerating={isGeneratingBulk}
+                canUpload={permissions.canUpload}
+                canDelete={canDeleteProject}
+                isReadOnlyPreview={!hasTabWriteAccess('bulk-generator')}
+                isUploading={isUploading}
+                uploadProgress={uploadProgress}
+                multiPlatformConfig={multiPlatformConfig}
+                onChangeMultiPlatformConfig={setMultiPlatformConfig}
+                onGenerateMultiPlatform={handleGenerateMultiPlatformDesigns}
+                wingBarNode={renderWingBar('bulk-generator', 'বাল্ক ২০০০ ও মাল্টি-প্ল্যাটফর্ম', 'Bulk 2000 & Multi-Platform')}
+                taskAiStripNode={renderTaskAiStrip('bulk-generator', 'বাল্ক জেনারেটর', 'Bulk Generation')}
+                onBlockedAction={(msg) => reportBlockedAction(msg, 'Bulk Generator')}
+                onFilesAdded={(files) => {
+                  void ingestFiles(Array.from(files));
+                }}
+                incomingCategories={pendingWingBulkCategories}
+                onConsumeIncomingCategories={() => setPendingWingBulkCategories(null)}
+                onGenerateBulkDesigns={handleGenerateBulkDesigns}
+                onPreviewResponsiveLayout={(tpl, dev, w, h) => {
+                  if (!hasTabWriteAccess('bulk-generator')) {
+                    reportBlockedAction(BANGLA_WORKFLOW_MESSAGES.noAccess, tpl.name);
+                    return;
+                  }
+                  const clone = tpl.isCustom ? tpl : handleDuplicateTemplate(tpl);
+                  handleUpdateTemplate({
+                    ...clone,
+                    baseWidth: w,
+                    baseHeight: h,
+                    deviceType: dev,
+                    layers: recomposeLayersForTarget(clone.layers, w, h),
+                  });
+                  setConfig((c) => ({ ...c, executionMode: 'single-preset', width: w, height: h }));
+                  setActiveTab('studio');
+                }}
+              />
+            </ModuleErrorBoundary>
           )}
 
           {activeTab === 'access-studio' && (
-            <GmailPhoneAccessFilterView
-              language={language}
-              currentUser={currentUser}
-              isSuperAdmin={isSuperAdmin}
-              accessFilters={accessFilters}
-              onAccessFiltersChange={setAccessFilters}
-              isTabAllowed={isTabAllowed}
-              onUserUpdated={(updated) => setCurrentUser(updated)}
-              onNavigate={(tab, src) => navigateToTab(tab, src || 'Gmail/Phone Access Filter')}
-              onOpenAccountModal={(prefill) => {
-                if (prefill) setPrefillAccessRequest(prefill);
-                setShowAccountModal(true);
-              }}
-            />
+            <ModuleErrorBoundary moduleName="Gmail & Phone Access Filter">
+              <GmailPhoneAccessFilterView
+                language={language}
+                currentUser={currentUser}
+                isSuperAdmin={isSuperAdmin}
+                accessFilters={accessFilters}
+                onAccessFiltersChange={setAccessFilters}
+                isTabAllowed={isTabAllowed}
+                onUserUpdated={(updated) => setCurrentUser(updated)}
+                onNavigate={(tab, src) => navigateToTab(tab, src || 'Gmail/Phone Access Filter')}
+                onOpenAccountModal={(prefill) => {
+                  if (prefill) setPrefillAccessRequest(prefill);
+                  setShowAccountModal(true);
+                }}
+              />
+            </ModuleErrorBoundary>
+          )}
+
+          {activeTab === 'gmail-controller' && (
+            <ModuleErrorBoundary moduleName="Gmail Controller & Bulk">
+              <GmailControllerBulkWing
+                language={language}
+                onNotice={setBannerNotice}
+              />
+            </ModuleErrorBoundary>
           )}
 
           {activeTab === 'ai-tools' && (
-            <AiToolsHubView
-              language={language}
-              currentUser={currentUser}
-              canCopyOrDownload={isSuperAdmin}
-              onUserUpdated={(updated) => setCurrentUser(updated)}
-              onNavigate={(tab) => navigateToTab(tab, 'AI Tools Hub Bridge')}
-            />
+            <ModuleErrorBoundary moduleName="AI Tools Hub">
+              <AiToolsHubView
+                language={language}
+                currentUser={currentUser}
+                canCopyOrDownload={isSuperAdmin}
+                deepLink={deepLinkTarget}
+                externalSearchQuery={globalWingSearchQuery}
+                onUserUpdated={(updated) => setCurrentUser(updated)}
+                onNavigate={(tab) => navigateToTab(tab, 'AI Tools Hub Bridge')}
+                onSendImageToFbStudio={({ imageUrl, title }) => {
+                  setPendingFbImageHandoff({ imageUrl, title, nonce: Date.now() });
+                  navigateToTab('social-studio', 'AI Bulk Image -> FB 4-Size Studio');
+                }}
+                onAddFilesToBatch={(files) => {
+                  void ingestFiles(files);
+                }}
+              />
+            </ModuleErrorBoundary>
+          )}
+
+          {activeTab === 'google-images' && (
+            <ModuleErrorBoundary moduleName="Google Image Search Gallery">
+              <GoogleImageSearchGalleryView
+                language={language}
+                canExport={permissions.canExportDownload}
+                isReadOnlyPreview={!hasTabWriteAccess('google-images')}
+                deepLink={deepLinkTarget}
+                externalSearchQuery={globalWingSearchQuery}
+                wingBarNode={renderWingBar(
+                  'google-images',
+                  'গুগল ইমেজ সার্চ গ্যালারি',
+                  'Google Image Search Gallery'
+                )}
+                taskAiStripNode={renderTaskAiStrip(
+                  'google-images',
+                  'গুগল ইমেজ ও সোর্স খোঁজা',
+                  'Google Image Search'
+                )}
+                onBlockedAction={(msg) => reportBlockedAction(msg, 'Google Image Search Gallery')}
+                onSendToFbStudio={({ imageUrl, title }) => {
+                  setPendingFbImageHandoff({ imageUrl, title, nonce: Date.now() });
+                  navigateToTab('social-studio', 'Google Image -> FB 4-Size Studio');
+                }}
+                onAddFilesToBatch={(files) => {
+                  void ingestFiles(files);
+                }}
+                onNotify={(msg) => setBannerNotice(msg)}
+              />
+            </ModuleErrorBoundary>
           )}
 
           {activeTab === 'upload' && (
-            <UploadWorkspace
-              language={language}
-              items={items}
-              targetRatioStr={config.customRatio}
-              executionSummary={
-                config.executionMode === 'pdf-suite'
-                  ? `PDF Multi-Platform Suite (${config.enabledPdfPresetIds.length} sizes per file)`
-                  : `Single Size (${config.width}×${config.height} px)`
-              }
-              isUploading={isUploading}
-              uploadProgress={uploadProgress}
-              isProcessing={isProcessing}
-              isPaused={isPaused}
-              processProgress={processProgress}
-              batchTelemetry={batchTelemetry}
-              concurrency={config.concurrency}
-              batchSizeLimit={config.batchSizeLimit || 2000}
-              skipAlreadyProcessed={config.skipAlreadyProcessed ?? true}
-              canUpload={permissions.canUpload}
-              canDelete={canDeleteProject}
-              isReadOnlyPreview={!hasTabWriteAccess('upload')}
-              wingBarNode={renderWingBar('upload', 'ফাইল আপলোড ম্যানেজার', 'File Upload Manager')}
-              taskAiStripNode={renderTaskAiStrip('upload', 'ব্যাচ আপলোড ও ওয়াটারমার্ক ক্লিন', 'Batch Upload & Cleanup')}
-              onBlockedAction={(msg) => reportBlockedAction(msg, 'Upload Workspace')}
-              onChangeConcurrency={(n) => setConfig((c) => ({ ...c, concurrency: n }))}
-              onChangeBatchSizeLimit={(batchSizeLimit: BatchSizeLimit) =>
-                setConfig((c) => ({ ...c, batchSizeLimit }))
-              }
-              onToggleSkipAlreadyProcessed={(skipAlreadyProcessed) =>
-                setConfig((c) => ({ ...c, skipAlreadyProcessed }))
-              }
-              onFilesAdded={ingestFiles}
-              onGenerateTestBatch={handleGenerateTestBatch}
-              onToggleSelect={(id) =>
-                setItems((prev) =>
-                  prev.map((it) => (it.id === id ? { ...it, selected: !it.selected } : it))
-                )
-              }
-              onSelectAll={() => setItems((prev) => prev.map((it) => ({ ...it, selected: true })))}
-              onDeselectAll={() =>
-                setItems((prev) => prev.map((it) => ({ ...it, selected: false })))
-              }
-              onRemoveItem={handleRemoveItem}
-              onRenameItem={handleRenameItem}
-              onReplaceItemFile={handleReplaceItemFile}
-              onRemoveDuplicates={handleRemoveDuplicates}
-              onApproveDuplicate={handleApproveDuplicateInline}
-              onClearAll={handleClearAll}
-              onSaveCrop={(id, crop: CropRegion | null) =>
-                setItems((prev) =>
-                  prev.map((it) => (it.id === id ? { ...it, cropOverride: crop } : it))
-                )
-              }
-              onRunBatch={(ids) => runBatch(ids)}
-              onPauseBatch={handlePauseBatch}
-              onResumeBatch={handleResumeBatch}
-              onCancelBatch={handleCancelBatch}
-              onRetryFailed={handleRetryFailed}
-              onOpenInStudio={(id) => {
-                setPreviewImageId(id);
-                setActiveTab('studio');
-              }}
-            />
+            <ModuleErrorBoundary moduleName="Upload Workspace">
+              <UploadWorkspace
+                language={language}
+                items={items}
+                targetRatioStr={config.customRatio}
+                executionSummary={
+                  config.executionMode === 'pdf-suite'
+                    ? `PDF Multi-Platform Suite (${config.enabledPdfPresetIds.length} sizes per file)`
+                    : `Single Size (${config.width}×${config.height} px)`
+                }
+                isUploading={isUploading}
+                uploadProgress={uploadProgress}
+                isProcessing={isProcessing}
+                isPaused={isPaused}
+                processProgress={processProgress}
+                batchTelemetry={batchTelemetry}
+                concurrency={config.concurrency}
+                batchSizeLimit={config.batchSizeLimit || 2000}
+                skipAlreadyProcessed={config.skipAlreadyProcessed ?? true}
+                canUpload={permissions.canUpload}
+                canDelete={canDeleteProject}
+                isReadOnlyPreview={!hasTabWriteAccess('upload')}
+                wingBarNode={renderWingBar('upload', 'ফাইল আপলোড ম্যানেজার', 'File Upload Manager')}
+                taskAiStripNode={renderTaskAiStrip('upload', 'ব্যাচ আপলোড ও ওয়াটারমার্ক ক্লিন', 'Batch Upload & Cleanup')}
+                onBlockedAction={(msg) => reportBlockedAction(msg, 'Upload Workspace')}
+                onChangeConcurrency={(n) => setConfig((c) => ({ ...c, concurrency: n }))}
+                onChangeBatchSizeLimit={(batchSizeLimit: BatchSizeLimit) =>
+                  setConfig((c) => ({ ...c, batchSizeLimit }))
+                }
+                onToggleSkipAlreadyProcessed={(skipAlreadyProcessed) =>
+                  setConfig((c) => ({ ...c, skipAlreadyProcessed }))
+                }
+                onFilesAdded={ingestFiles}
+                onGenerateTestBatch={handleGenerateTestBatch}
+                onToggleSelect={(id) =>
+                  setItems((prev) =>
+                    prev.map((it) => (it.id === id ? { ...it, selected: !it.selected } : it))
+                  )
+                }
+                onSelectAll={() => setItems((prev) => prev.map((it) => ({ ...it, selected: true })))}
+                onDeselectAll={() =>
+                  setItems((prev) => prev.map((it) => ({ ...it, selected: false })))
+                }
+                onRemoveItem={handleRemoveItem}
+                onRenameItem={handleRenameItem}
+                onReplaceItemFile={handleReplaceItemFile}
+                onRemoveDuplicates={handleRemoveDuplicates}
+                onApproveDuplicate={handleApproveDuplicateInline}
+                onClearAll={handleClearAll}
+                onSaveCrop={(id, crop: CropRegion | null) =>
+                  setItems((prev) =>
+                    prev.map((it) => (it.id === id ? { ...it, cropOverride: crop } : it))
+                  )
+                }
+                onRunBatch={(ids) => runBatch(ids)}
+                onPauseBatch={handlePauseBatch}
+                onResumeBatch={handleResumeBatch}
+                onCancelBatch={handleCancelBatch}
+                onRetryFailed={handleRetryFailed}
+                onOpenInStudio={(id) => {
+                  setPreviewImageId(id);
+                  setActiveTab('studio');
+                }}
+              />
+            </ModuleErrorBoundary>
           )}
 
           {activeTab === 'presets' && (
-            <PresetsAndFormatView
-              language={language}
-              config={config}
-              formatSupport={formatSupport}
-              customDimensions={customDimensions}
-              canDelete={canDeleteProject}
-              isReadOnlyPreview={!hasTabWriteAccess('presets')}
-              wingBarNode={renderWingBar('presets', 'কাস্টম মাপ ও প্রিসেট', 'Custom Dimensions & Presets')}
-              taskAiStripNode={renderTaskAiStrip('presets', 'সাইজ ও রেশিও প্রিসেট', 'Sizing & Presets')}
-              onBlockedAction={(msg) => reportBlockedAction(msg, 'Presets')}
-              onChange={(patch) => setConfig((prev) => ({ ...prev, ...patch }))}
-              onSaveCustomDimension={(preset) => {
-                setCustomDimensions((prev) => [
-                  { ...preset, id: `dim-${Date.now()}`, createdAt: Date.now() },
-                  ...prev,
-                ]);
-                setBannerNotice(`Saved custom dimension "${preset.name}".`);
-              }}
-              onDeleteCustomDimension={(id) => {
-                if (!canDeleteProject) {
-                  reportBlockedAction(BANGLA_WORKFLOW_MESSAGES.deleteLocked, 'Delete Custom Dimension');
-                  return;
-                }
-                setCustomDimensions((prev) => prev.filter((x) => x.id !== id));
-              }}
-            />
+            <ModuleErrorBoundary moduleName="Presets & Dimensions">
+              <PresetsAndFormatView
+                language={language}
+                config={config}
+                formatSupport={formatSupport}
+                customDimensions={customDimensions}
+                canDelete={canDeleteProject}
+                isReadOnlyPreview={!hasTabWriteAccess('presets')}
+                wingBarNode={renderWingBar('presets', 'কাস্টম মাপ ও প্রিসেট', 'Custom Dimensions & Presets')}
+                taskAiStripNode={renderTaskAiStrip('presets', 'সাইজ ও রেশিও প্রিসেট', 'Sizing & Presets')}
+                onBlockedAction={(msg) => reportBlockedAction(msg, 'Presets')}
+                onChange={(patch) => setConfig((prev) => ({ ...prev, ...patch }))}
+                onSaveCustomDimension={(preset) => {
+                  setCustomDimensions((prev) => [
+                    { ...preset, id: `dim-${Date.now()}`, createdAt: Date.now() },
+                    ...prev,
+                  ]);
+                  setBannerNotice(`Saved custom dimension "${preset.name}".`);
+                }}
+                onDeleteCustomDimension={(id) => {
+                  if (!canDeleteProject) {
+                    reportBlockedAction(BANGLA_WORKFLOW_MESSAGES.deleteLocked, 'Delete Custom Dimension');
+                    return;
+                  }
+                  setCustomDimensions((prev) => prev.filter((x) => x.id !== id));
+                }}
+              />
+            </ModuleErrorBoundary>
           )}
 
           {activeTab === 'studio' && (
-            <DesignStudioView
-              language={language}
-              items={items}
-              previewImageId={previewImageId}
-              onSelectPreviewImage={setPreviewImageId}
-              activeBrand={activeBrand}
-              templates={allTemplates}
-              activeTemplate={activeTemplate}
-              config={config}
-              isProcessing={isProcessing}
-              canEditDesign={permissions.canEditDesign}
-              canCopy={isSuperAdmin}
-              canDelete={canDeleteProject}
-              wingBarNode={renderWingBar('studio', 'কাস্টম ডিজাইন এডিটর', 'Custom Design Studio')}
-              taskAiStripNode={renderTaskAiStrip('studio', 'ডিজাইন এডিটর', 'Design Editor')}
-              onBlockedAction={(msg) => reportBlockedAction(msg, 'Design Studio')}
-              onUpdateConfig={(patch) => setConfig((prev) => ({ ...prev, ...patch }))}
-              onSelectTemplate={setActiveTemplateId}
-              onUpdateTemplate={handleUpdateTemplate}
-              onDuplicateTemplate={handleDuplicateTemplate}
-              onSaveAsNewTemplate={handleSaveAsNewTemplate}
-              onSubmitForApproval={handleSubmitTemplateForApproval}
-              onSaveItemFilterOverride={(id, filters: ImageFilters | null) =>
-                setItems((prev) =>
-                  prev.map((it) => (it.id === id ? { ...it, filtersOverride: filters } : it))
-                )
-              }
-              onSaveItemTextOverride={(id, textMap: Record<string, string> | null) =>
-                setItems((prev) =>
-                  prev.map((it) => (it.id === id ? { ...it, textOverride: textMap } : it))
-                )
-              }
-              onReplaceItemFile={handleReplaceItemFile}
-              onApplyBulkDesign={(onlySelected) => {
-                const nextConfig = { ...config, applyActiveTemplateInBulk: true };
-                setConfig(nextConfig);
-                const ids = onlySelected
-                  ? items.filter((i) => i.selected).map((i) => i.id)
-                  : undefined;
-                runBatch(ids, nextConfig);
-              }}
-            />
+            <ModuleErrorBoundary moduleName="Custom Design Studio">
+              <DesignStudioView
+                language={language}
+                items={items}
+                previewImageId={previewImageId}
+                onSelectPreviewImage={setPreviewImageId}
+                activeBrand={activeBrand}
+                templates={allTemplates}
+                activeTemplate={activeTemplate}
+                config={config}
+                isProcessing={isProcessing}
+                canEditDesign={permissions.canEditDesign}
+                canCopy={isSuperAdmin}
+                canDelete={canDeleteProject}
+                wingBarNode={renderWingBar('studio', 'কাস্টম ডিজাইন এডিটর', 'Custom Design Studio')}
+                taskAiStripNode={renderTaskAiStrip('studio', 'ডিজাইন এডিটর', 'Design Editor')}
+                onBlockedAction={(msg) => reportBlockedAction(msg, 'Design Studio')}
+                onUpdateConfig={(patch) => setConfig((prev) => ({ ...prev, ...patch }))}
+                onSelectTemplate={setActiveTemplateId}
+                onUpdateTemplate={handleUpdateTemplate}
+                onDuplicateTemplate={handleDuplicateTemplate}
+                onSaveAsNewTemplate={handleSaveAsNewTemplate}
+                onSubmitForApproval={handleSubmitTemplateForApproval}
+                onSaveItemFilterOverride={(id, filters: ImageFilters | null) =>
+                  setItems((prev) =>
+                    prev.map((it) => (it.id === id ? { ...it, filtersOverride: filters } : it))
+                  )
+                }
+                onSaveItemTextOverride={(id, textMap: Record<string, string> | null) =>
+                  setItems((prev) =>
+                    prev.map((it) => (it.id === id ? { ...it, textOverride: textMap } : it))
+                  )
+                }
+                onReplaceItemFile={handleReplaceItemFile}
+                onApplyBulkDesign={(onlySelected) => {
+                  const nextConfig = { ...config, applyActiveTemplateInBulk: true };
+                  setConfig(nextConfig);
+                  const ids = onlySelected
+                    ? items.filter((i) => i.selected).map((i) => i.id)
+                    : undefined;
+                  runBatch(ids, nextConfig);
+                }}
+              />
+            </ModuleErrorBoundary>
           )}
 
           {activeTab === 'qc' && (
-            <QualityCheckerView
-              items={items}
-              requirements={qcRequirements}
-              isProcessing={isProcessing}
-              isReadOnlyPreview={!hasTabWriteAccess('qc')}
-              wingBarNode={renderWingBar('qc', 'কোয়ালিটি চেকার (QC)', 'Quality Checker')}
-              taskAiStripNode={renderTaskAiStrip('qc', 'কোয়ালিটি চেকার', 'Quality Verification')}
-              onBlockedAction={(msg) => reportBlockedAction(msg, 'Quality Checker')}
-              onUpdateRequirements={(patch) =>
-                setQcRequirements((prev) => ({ ...prev, ...patch }))
-              }
-              onReprocessAll={() => runBatch()}
-              onManualOverride={(id, status: QCStatus | null, note) =>
-                setItems((prev) =>
-                  prev.map((it) =>
-                    it.id === id ? { ...it, manualQcStatus: status, manualQcNote: note } : it
+            <ModuleErrorBoundary moduleName="Quality Checker">
+              <QualityCheckerView
+                items={items}
+                requirements={qcRequirements}
+                isProcessing={isProcessing}
+                isReadOnlyPreview={!hasTabWriteAccess('qc')}
+                wingBarNode={renderWingBar('qc', 'কোয়ালিটি চেকার (QC)', 'Quality Checker')}
+                taskAiStripNode={renderTaskAiStrip('qc', 'কোয়ালিটি চেকার', 'Quality Verification')}
+                onBlockedAction={(msg) => reportBlockedAction(msg, 'Quality Checker')}
+                onUpdateRequirements={(patch) =>
+                  setQcRequirements((prev) => ({ ...prev, ...patch }))
+                }
+                onReprocessAll={() => runBatch()}
+                onManualOverride={(id, status: QCStatus | null, note) =>
+                  setItems((prev) =>
+                    prev.map((it) =>
+                      it.id === id ? { ...it, manualQcStatus: status, manualQcNote: note } : it
+                    )
                   )
-                )
-              }
-            />
+                }
+              />
+            </ModuleErrorBoundary>
           )}
 
           {activeTab === 'approvals' && (
-            <ApprovalManagementView
-              language={language}
-              records={approvalRecords}
-              items={items}
-              currentRole={currentRole}
-              permissions={permissions}
-              wingBarNode={renderWingBar('approvals', 'ডিজাইন অ্যাপ্রুভাল', 'Approval Management')}
-              taskAiStripNode={renderTaskAiStrip('approvals', 'কন্টেন্ট ও অ্যাপ্রুভাল', 'Approval Workflow')}
-              onStatusChange={(recordId, newStatus: DesignApprovalStatus, comment) => {
-                setApprovalRecords((prev) =>
-                  prev.map((rec) => {
-                    if (rec.id !== recordId) return rec;
-                    const nextVersionNum = rec.versions.length + 1;
-                    if (newStatus === 'Approved') {
-                      setApprovedTemplateIds((a) =>
-                        Array.from(new Set([...a, rec.sourceTemplateId]))
-                      );
-                    }
-                    return {
-                      ...rec,
-                      status: newStatus,
-                      updatedAt: Date.now(),
-                      versions: [
-                        ...rec.versions,
-                        {
-                          version: nextVersionNum,
-                          savedAt: Date.now(),
-                          authorRole: currentRole,
-                          note: comment || `Transitioned to ${newStatus}`,
-                          width: rec.width,
-                          height: rec.height,
-                          layers: JSON.parse(JSON.stringify(rec.layers)),
-                        },
-                      ],
-                      comments: [
-                        ...rec.comments,
-                        {
-                          id: `cm-${Date.now()}`,
-                          author: actorName,
-                          role: currentRole,
-                          action: newStatus,
-                          comment: comment || `Marked as ${newStatus}`,
-                          timestamp: Date.now(),
-                        },
-                      ],
-                    };
-                  })
-                );
-                recordActivity(
-                  newStatus === 'Approved'
-                    ? 'Approve'
-                    : newStatus === 'Rejected'
-                    ? 'Reject'
-                    : 'Request Changes',
-                  `Approval #${recordId} -> ${newStatus}`
-                );
-              }}
-              onRestoreVersion={(recordId, versionNumber) => {
-                setApprovalRecords((prev) =>
-                  prev.map((rec) => {
-                    if (rec.id !== recordId) return rec;
-                    const targetV = rec.versions.find((v) => v.version === versionNumber);
-                    if (!targetV) return rec;
-                    return {
-                      ...rec,
-                      width: targetV.width,
-                      height: targetV.height,
-                      layers: JSON.parse(JSON.stringify(targetV.layers)),
-                      updatedAt: Date.now(),
-                    };
-                  })
-                );
-                setBannerNotice(`Restored approval design to version v${versionNumber}.`);
-              }}
-              onDuplicateDesignRecord={(recordId) => {
-                if (!canDuplicateProjectOrTpl) {
-                  reportBlockedAction(BANGLA_WORKFLOW_MESSAGES.copyLocked, 'Duplicate Approval Record');
-                  return;
+            <ModuleErrorBoundary moduleName="Approval Management">
+              <ApprovalManagementView
+                language={language}
+                records={approvalRecords}
+                items={items}
+                currentRole={currentRole}
+                permissions={permissions}
+                wingBarNode={renderWingBar('approvals', 'ডিজাইন অ্যাপ্রুভাল', 'Approval Management')}
+                taskAiStripNode={renderTaskAiStrip('approvals', 'কন্টেন্ট ও অ্যাপ্রুভাল', 'Approval Workflow')}
+                onStatusChange={(recordId, newStatus: DesignApprovalStatus, comment) => {
+                  setApprovalRecords((prev) =>
+                    prev.map((rec) => {
+                      if (rec.id !== recordId) return rec;
+                      const nextVersionNum = rec.versions.length + 1;
+                      if (newStatus === 'Approved') {
+                        setApprovedTemplateIds((a) =>
+                          Array.from(new Set([...a, rec.sourceTemplateId]))
+                        );
+                      }
+                      return {
+                        ...rec,
+                        status: newStatus,
+                        updatedAt: Date.now(),
+                        versions: [
+                          ...rec.versions,
+                          {
+                            version: nextVersionNum,
+                            savedAt: Date.now(),
+                            authorRole: currentRole,
+                            note: comment || `Transitioned to ${newStatus}`,
+                            width: rec.width,
+                            height: rec.height,
+                            layers: JSON.parse(JSON.stringify(rec.layers)),
+                          },
+                        ],
+                        comments: [
+                          ...rec.comments,
+                          {
+                            id: `cm-${Date.now()}`,
+                            author: actorName,
+                            role: currentRole,
+                            action: newStatus,
+                            comment: comment || `Marked as ${newStatus}`,
+                            timestamp: Date.now(),
+                          },
+                        ],
+                      };
+                    })
+                  );
+                  recordActivity(
+                    newStatus === 'Approved'
+                      ? 'Approve'
+                      : newStatus === 'Rejected'
+                      ? 'Reject'
+                      : 'Request Changes',
+                    `Approval #${recordId} -> ${newStatus}`
+                  );
+                }}
+                onRestoreVersion={(recordId, versionNumber) => {
+                  setApprovalRecords((prev) =>
+                    prev.map((rec) => {
+                      if (rec.id !== recordId) return rec;
+                      const targetV = rec.versions.find((v) => v.version === versionNumber);
+                      if (!targetV) return rec;
+                      return {
+                        ...rec,
+                        width: targetV.width,
+                        height: targetV.height,
+                        layers: JSON.parse(JSON.stringify(targetV.layers)),
+                        updatedAt: Date.now(),
+                      };
+                    })
+                  );
+                  setBannerNotice(`Restored approval design to version v${versionNumber}.`);
+                }}
+                onDuplicateDesignRecord={(recordId) => {
+                  if (!canDuplicateProjectOrTpl) {
+                    reportBlockedAction(BANGLA_WORKFLOW_MESSAGES.copyLocked, 'Duplicate Approval Record');
+                    return;
+                  }
+                  const orig = approvalRecords.find((r) => r.id === recordId);
+                  if (!orig) return;
+                  const copy: DesignApprovalRecord = {
+                    ...JSON.parse(JSON.stringify(orig)),
+                    id: `appr-${Date.now()}`,
+                    title: `${orig.title} (Duplicate)`,
+                    status: 'Draft',
+                    createdAt: Date.now(),
+                    updatedAt: Date.now(),
+                  };
+                  setApprovalRecords((prev) => [copy, ...prev]);
+                }}
+                onEditDesignRecord={(record) => {
+                  if (!hasTabWriteAccess('approvals')) {
+                    reportBlockedAction(BANGLA_WORKFLOW_MESSAGES.noAccess, record.title);
+                    return;
+                  }
+                  const newId = `tpl-appr-edit-${Date.now()}`;
+                  const created: DesignTemplate = {
+                    id: newId,
+                    name: `${record.title} (Editable)`,
+                    wing: record.wing,
+                    category: record.category,
+                    deviceType: record.deviceType,
+                    recommendedPlatform: 'WEBSITE',
+                    baseWidth: record.width,
+                    baseHeight: record.height,
+                    isCustom: true,
+                    brandId: activeBrand.id,
+                    layers: JSON.parse(JSON.stringify(record.layers)),
+                  };
+                  setCustomTemplates((prev) => [created, ...prev]);
+                  setActiveTemplateId(newId);
+                  setConfig((c) => ({
+                    ...c,
+                    executionMode: 'single-preset',
+                    width: record.width,
+                    height: record.height,
+                  }));
+                  setActiveTab('studio');
+                }}
+                onBulkApproveDuplicateImages={(approve) => {
+                  setItems((prev) =>
+                    prev.map((it) =>
+                      it.isDuplicate
+                        ? { ...it, duplicateApproval: approve ? 'approved' : 'rejected' }
+                        : it
+                    )
+                  );
+                }}
+                onToggleSingleDuplicateImage={(id, approve) =>
+                  handleApproveDuplicateInline(id, approve ? 'approved' : 'rejected')
                 }
-                const orig = approvalRecords.find((r) => r.id === recordId);
-                if (!orig) return;
-                const copy: DesignApprovalRecord = {
-                  ...JSON.parse(JSON.stringify(orig)),
-                  id: `appr-${Date.now()}`,
-                  title: `${orig.title} (Duplicate)`,
-                  status: 'Draft',
-                  createdAt: Date.now(),
-                  updatedAt: Date.now(),
-                };
-                setApprovalRecords((prev) => [copy, ...prev]);
-              }}
-              onEditDesignRecord={(record) => {
-                if (!hasTabWriteAccess('approvals')) {
-                  reportBlockedAction(BANGLA_WORKFLOW_MESSAGES.noAccess, record.title);
-                  return;
-                }
-                const newId = `tpl-appr-edit-${Date.now()}`;
-                const created: DesignTemplate = {
-                  id: newId,
-                  name: `${record.title} (Editable)`,
-                  wing: record.wing,
-                  category: record.category,
-                  deviceType: record.deviceType,
-                  recommendedPlatform: 'WEBSITE',
-                  baseWidth: record.width,
-                  baseHeight: record.height,
-                  isCustom: true,
-                  brandId: activeBrand.id,
-                  layers: JSON.parse(JSON.stringify(record.layers)),
-                };
-                setCustomTemplates((prev) => [created, ...prev]);
-                setActiveTemplateId(newId);
-                setConfig((c) => ({
-                  ...c,
-                  executionMode: 'single-preset',
-                  width: record.width,
-                  height: record.height,
-                }));
-                setActiveTab('studio');
-              }}
-              onBulkApproveDuplicateImages={(approve) => {
-                setItems((prev) =>
-                  prev.map((it) =>
-                    it.isDuplicate
-                      ? { ...it, duplicateApproval: approve ? 'approved' : 'rejected' }
-                      : it
-                  )
-                );
-              }}
-              onToggleSingleDuplicateImage={(id, approve) =>
-                handleApproveDuplicateInline(id, approve ? 'approved' : 'rejected')
-              }
-            />
+              />
+            </ModuleErrorBoundary>
           )}
 
           {activeTab === 'export' && (
-            <ExportCenterView
-              language={language}
-              items={items}
-              brands={brands}
-              activeBrandId={activeBrandId}
-              folderStructure={config.exportFolderStructure || 'by-platform'}
-              canExport={permissions.canExportDownload}
-              wingBarNode={renderWingBar('export', 'ডাউনলোড সেন্টার', 'Download Center')}
-              taskAiStripNode={renderTaskAiStrip('export', 'এক্সপোর্ট ও ডাউনলোড', 'Export & Download')}
-              onDownloadingChange={setIsExportDownloading}
-              onBlockedAction={(msg) => reportBlockedAction(msg, 'Export Center')}
-              onChangeFolderStructure={(exportFolderStructure) =>
-                setConfig((prev) => ({ ...prev, exportFolderStructure }))
-              }
-              onRecordDownload={(count, summary) => {
-                setTotalDownloadsCount((n) => n + count);
-                recordActivity('Download', summary);
-              }}
-            />
+            <ModuleErrorBoundary moduleName="Export Center">
+              <ExportCenterView
+                language={language}
+                items={items}
+                brands={brands}
+                activeBrandId={activeBrandId}
+                folderStructure={config.exportFolderStructure || 'by-platform'}
+                canExport={permissions.canExportDownload}
+                wingBarNode={renderWingBar('export', 'ডাউনলোড সেন্টার', 'Download Center')}
+                taskAiStripNode={renderTaskAiStrip('export', 'এক্সপোর্ট ও ডাউনলোড', 'Export & Download')}
+                onDownloadingChange={setIsExportDownloading}
+                onBlockedAction={(msg) => reportBlockedAction(msg, 'Export Center')}
+                onChangeFolderStructure={(exportFolderStructure) =>
+                  setConfig((prev) => ({ ...prev, exportFolderStructure }))
+                }
+                onRecordDownload={(count, summary) => {
+                  setTotalDownloadsCount((n) => n + count);
+                  recordActivity('Download', summary);
+                }}
+              />
+            </ModuleErrorBoundary>
           )}
 
           {activeTab === 'brands' && (
-            <BrandsView
-              brands={brands}
-              activeBrandId={activeBrandId}
-              canDelete={canDeleteProject}
-              isReadOnlyPreview={!hasTabWriteAccess('brands')}
-              wingBarNode={renderWingBar('brands', 'ব্র্যান্ড অ্যাসেট ও ওয়াটারমার্ক', 'Brand Assets & Watermark')}
-              taskAiStripNode={renderTaskAiStrip('brands', 'ব্র্যান্ড লোগো ও ওয়াটারমার্ক', 'Brand Logo & Watermark')}
-              onBlockedAction={(msg) => reportBlockedAction(msg, 'Brands')}
-              onSelectActiveBrand={setActiveBrandId}
-              onAddBrand={(name) => {
-                const id = `brand-${Date.now()}`;
-                const created: BrandProfile = {
-                  id,
-                  name,
-                  isDefaultPreset: false,
-                  logoDataUrl: null,
-                  primaryColor: '#0F172A',
-                  secondaryColor: '#475569',
-                  accentColor: '#1D4ED8',
-                  fontFamily: 'Plus Jakarta Sans',
-                  defaultPresetIds: ['pdf-ecom-product'],
-                  watermark: {
-                    enabled: false,
-                    position: 'bottom-right',
-                    opacity: 0.85,
-                    scalePercent: 14,
-                    marginPercent: 4,
-                  },
-                  notes: '',
-                };
-                setBrands((prev) => [...prev, created]);
-                setActiveBrandId(id);
-              }}
-              onUpdateBrand={(id, patch) =>
-                setBrands((prev) => prev.map((b) => (b.id === id ? { ...b, ...patch } : b)))
-              }
-              onDeleteBrand={(id) => {
-                if (!canDeleteProject) {
-                  reportBlockedAction(BANGLA_WORKFLOW_MESSAGES.deleteLocked, `Delete Brand ${id}`);
-                  return;
-                }
-                setBrands((prev) => {
-                  const next = prev.filter((b) => b.id !== id);
-                  if (activeBrandId === id && next[0]) setActiveBrandId(next[0].id);
-                  return next;
-                });
-              }}
-            />
+            <ModuleErrorBoundary moduleName="Brands & Assets">
+              <BrandsView
+                brands={brands}
+                activeBrandId={activeBrandId}
+                canDelete={canDeleteProject}
+                isReadOnlyPreview={!hasTabWriteAccess('brands')}
+                externalSearchQuery={globalWingSearchQuery}
+                wingBarNode={renderWingBar('brands', 'ব্র্যান্ড অ্যাসেট ও ওয়াটারমার্ক', 'Brand Assets & Watermark')}
+                taskAiStripNode={renderTaskAiStrip('brands', 'ব্র্যান্ড লোগো ও ওয়াটারমার্ক', 'Brand Logo & Watermark')}
+                onBlockedAction={(msg) => reportBlockedAction(msg, 'Brands')}
+                onSelectActiveBrand={setActiveBrandId}
+                onAddBrand={(name) => {
+                  const id = `brand-${Date.now()}`;
+                  const created: BrandProfile = {
+                    id,
+                    name,
+                    isDefaultPreset: false,
+                    logoDataUrl: null,
+                    primaryColor: '#0F172A',
+                    secondaryColor: '#475569',
+                    accentColor: '#1D4ED8',
+                    fontFamily: 'Plus Jakarta Sans',
+                    defaultPresetIds: ['pdf-ecom-product'],
+                    watermark: {
+                      enabled: false,
+                      position: 'bottom-right',
+                      opacity: 0.85,
+                      scalePercent: 14,
+                      marginPercent: 4,
+                    },
+                    notes: '',
+                  };
+                  setBrands((prev) => [...prev, created]);
+                  setActiveBrandId(id);
+                }}
+                onUpdateBrand={(id, patch) => {
+                  const targetBrand = brands.find((b) => b.id === id);
+                  if (targetBrand?.isDefaultPreset && !isSuperAdmin) {
+                    reportBlockedAction(
+                      language === 'bn'
+                        ? 'অফিশিয়াল কোম্পানি উইং এডিট বা পরিবর্তন করা অ্যাডমিন দ্বারা লক করা আছে।'
+                        : 'Official Company Wing editing is locked by Super Admin.',
+                      `Edit Official Wing ${targetBrand.name}`
+                    );
+                    return;
+                  }
+                  setBrands((prev) => prev.map((b) => (b.id === id ? { ...b, ...patch } : b)));
+                }}
+                onDeleteBrand={(id) => {
+                  if (!canDeleteProject) {
+                    reportBlockedAction(BANGLA_WORKFLOW_MESSAGES.deleteLocked, `Delete Brand ${id}`);
+                    return;
+                  }
+                  setBrands((prev) => {
+                    const next = prev.filter((b) => b.id !== id);
+                    if (activeBrandId === id && next[0]) setActiveBrandId(next[0].id);
+                    return next;
+                  });
+                }}
+              />
+            </ModuleErrorBoundary>
           )}
 
           {activeTab === 'projects' && (
-            <ProjectsView
-              language={language}
-              projects={projects}
-              activeProjectId={activeProjectId}
-              items={items}
-              approvalRecords={approvalRecords}
-              processingHistory={processingHistory}
-              activityLog={activityLog}
-              actorName={actorName}
-              actorRole={currentRole}
-              syncWebhookUrl={syncWebhookUrl}
-              lastSyncAt={lastSyncAt}
-              canDuplicateProject={canDuplicateProjectOrTpl}
-              canDeleteProject={canDeleteProject}
-              canDownload={permissions.canExportDownload}
-              canUseTeamSync={isSuperAdmin && enabledTools.teamSync}
-              isReadOnlyPreview={!hasTabWriteAccess('projects')}
-              wingBarNode={renderWingBar('projects', 'প্রজেক্ট ম্যানেজমেন্ট', 'Project Management')}
-              taskAiStripNode={renderTaskAiStrip('projects', 'প্রজেক্ট ওয়ার্কফ্লো', 'Project Workflow')}
-              onBlockedAction={(msg) => reportBlockedAction(msg, 'Projects')}
-              onSaveWebhookUrl={setSyncWebhookUrl}
-              onApplySyncedState={(merged) => {
-                setProjects(merged.projects);
-                setApprovalRecords(merged.approvalRecords);
-                setProcessingHistory(merged.processingHistory);
-                setActivityLog(merged.activityLog);
-                setItems(merged.items);
-                setLastSyncAt(merged.syncedAt);
-                recordActivity('Project Save', merged.summaryText);
-                setBannerNotice(merged.summaryText);
-              }}
-              onCreateProject={(name, wing) => {
-                const created: StudioProjectRecord = {
-                  id: `proj-${Date.now()}`,
-                  name,
-                  createdAt: Date.now(),
-                  updatedAt: Date.now(),
-                  createdBy: actorName,
-                  wing,
-                  selectedCategories: [activeTemplate.category],
-                  selectedTemplateIds,
-                  selectedBackgroundIds,
-                  targetCount: items.length || 20,
-                  generatedCount: items.filter((i) => i.processed).length,
-                  approvalStatus: 'Draft',
-                  configSnapshot: config,
-                };
-                setProjects((prev) => [created, ...prev]);
-                setActiveProjectId(created.id);
-                recordActivity('Project Save', `Saved project "${name}"`);
-                setBannerNotice(`Project "${name}" saved.`);
-              }}
-              onOpenProject={(projectId) => {
-                const p = projects.find((x) => x.id === projectId);
-                if (!p) return;
-                setActiveProjectId(p.id);
-                setConfig(p.configSnapshot);
-                if (p.selectedTemplateIds.length) setSelectedTemplateIds(p.selectedTemplateIds);
-                setBannerNotice(`Loaded project "${p.name}".`);
-              }}
-              onDuplicateProject={(projectId) => {
-                if (!canDuplicateProjectOrTpl) {
-                  reportBlockedAction(BANGLA_WORKFLOW_MESSAGES.copyLocked, `Duplicate Project ${projectId}`);
-                  return;
-                }
-                const orig = projects.find((x) => x.id === projectId);
-                if (!orig) return;
-                const copy: StudioProjectRecord = {
-                  ...JSON.parse(JSON.stringify(orig)),
-                  id: `proj-${Date.now()}`,
-                  name: `${orig.name} (Copy)`,
-                  createdAt: Date.now(),
-                  updatedAt: Date.now(),
-                };
-                setProjects((prev) => [copy, ...prev]);
-                recordActivity('Project Save', `Duplicated project "${orig.name}"`);
-              }}
-              onDeleteProject={(projectId) => {
-                if (!canDeleteProject) {
-                  reportBlockedAction(BANGLA_WORKFLOW_MESSAGES.deleteLocked, `Delete Project ${projectId}`);
-                  return;
-                }
-                setProjects((prev) => prev.filter((x) => x.id !== projectId));
-                recordActivity('Project Save', `Deleted project ${projectId}`);
-              }}
-              onExportProjectsJson={() => {
-                const blob = new Blob(
-                  [
-                    JSON.stringify(
-                      {
-                        projects,
-                        customTemplates,
-                        customDimensions,
-                        customBackgrounds,
-                        approvalRecords,
-                      },
-                      null,
-                      2
-                    ),
-                  ],
-                  { type: 'application/json' }
-                );
-                const fileName = `allura_projects_backup_${new Date().toISOString().slice(0, 10)}.json`;
-                void triggerBlobDownload(blob, fileName, 5000)
-                  .then(() => {
-                    setTotalDownloadsCount((n) => n + 1);
-                    recordActivity('Download', `Exported ${fileName}`);
-                  })
-                  .catch(() => {});
-              }}
-              onImportProjectsJson={(file) => {
-                const reader = new FileReader();
-                reader.onload = () => {
-                  try {
-                    const parsed = JSON.parse(String(reader.result));
-                    const mergeById = <T extends { id: string }>(incoming: T[], prev: T[]) => {
-                      const map = new Map<string, T>();
-                      prev.forEach((item) => map.set(item.id, item));
-                      incoming.forEach((item) => map.set(item.id, item));
-                      return Array.from(map.values());
-                    };
-                    let restoredCount = 0;
-                    if (Array.isArray(parsed.projects)) {
-                      setProjects((prev) => mergeById(parsed.projects, prev));
-                      restoredCount += parsed.projects.length;
-                    }
-                    if (Array.isArray(parsed.customTemplates)) {
-                      setCustomTemplates((prev) => mergeById(parsed.customTemplates, prev));
-                    }
-                    if (Array.isArray(parsed.customDimensions)) {
-                      setCustomDimensions((prev) => mergeById(parsed.customDimensions, prev));
-                    }
-                    if (Array.isArray(parsed.customBackgrounds)) {
-                      setCustomBackgrounds((prev) => mergeById(parsed.customBackgrounds, prev));
-                    }
-                    if (Array.isArray(parsed.approvalRecords)) {
-                      setApprovalRecords((prev) => mergeById(parsed.approvalRecords, prev));
-                    }
-                    setBannerNotice(`Recovered ${restoredCount} project(s) & workspace assets from JSON backup.`);
-                    recordActivity('Project Save', `Recovered ${restoredCount} projects from JSON backup`);
-                  } catch {
-                    setBannerNotice('Invalid JSON project backup file.');
+            <ModuleErrorBoundary moduleName="Projects & Workspace">
+              <ProjectsView
+                language={language}
+                projects={projects}
+                activeProjectId={activeProjectId}
+                items={items}
+                approvalRecords={approvalRecords}
+                processingHistory={processingHistory}
+                activityLog={activityLog}
+                actorName={actorName}
+                actorRole={currentRole}
+                syncWebhookUrl={syncWebhookUrl}
+                lastSyncAt={lastSyncAt}
+                canDuplicateProject={canDuplicateProjectOrTpl}
+                canDeleteProject={canDeleteProject}
+                canDownload={permissions.canExportDownload}
+                canUseTeamSync={isSuperAdmin && enabledTools.teamSync}
+                isReadOnlyPreview={!hasTabWriteAccess('projects')}
+                wingBarNode={renderWingBar('projects', 'প্রজেক্ট ম্যানেজমেন্ট', 'Project Management')}
+                taskAiStripNode={renderTaskAiStrip('projects', 'প্রজেক্ট ওয়ার্কফ্লো', 'Project Workflow')}
+                onBlockedAction={(msg) => reportBlockedAction(msg, 'Projects')}
+                onSaveWebhookUrl={setSyncWebhookUrl}
+                onApplySyncedState={(merged) => {
+                  setProjects(merged.projects);
+                  setApprovalRecords(merged.approvalRecords);
+                  setProcessingHistory(merged.processingHistory);
+                  setActivityLog(merged.activityLog);
+                  setItems(merged.items);
+                  setLastSyncAt(merged.syncedAt);
+                  recordActivity('Project Save', merged.summaryText);
+                  setBannerNotice(merged.summaryText);
+                }}
+                onCreateProject={(name, wing) => {
+                  const created: StudioProjectRecord = {
+                    id: `proj-${Date.now()}`,
+                    name,
+                    createdAt: Date.now(),
+                    updatedAt: Date.now(),
+                    createdBy: actorName,
+                    wing,
+                    selectedCategories: [activeTemplate.category],
+                    selectedTemplateIds,
+                    selectedBackgroundIds,
+                    targetCount: items.length || 20,
+                    generatedCount: items.filter((i) => i.processed).length,
+                    approvalStatus: 'Draft',
+                    configSnapshot: config,
+                  };
+                  setProjects((prev) => [created, ...prev]);
+                  setActiveProjectId(created.id);
+                  recordActivity('Project Save', `Saved project "${name}"`);
+                  setBannerNotice(`Project "${name}" saved.`);
+                }}
+                onOpenProject={(projectId) => {
+                  const p = projects.find((x) => x.id === projectId);
+                  if (!p) return;
+                  setActiveProjectId(p.id);
+                  setConfig(p.configSnapshot);
+                  if (p.selectedTemplateIds.length) setSelectedTemplateIds(p.selectedTemplateIds);
+                  setBannerNotice(`Loaded project "${p.name}".`);
+                }}
+                onDuplicateProject={(projectId) => {
+                  if (!canDuplicateProjectOrTpl) {
+                    reportBlockedAction(BANGLA_WORKFLOW_MESSAGES.copyLocked, `Duplicate Project ${projectId}`);
+                    return;
                   }
-                };
-                reader.readAsText(file);
-              }}
-            />
+                  const orig = projects.find((x) => x.id === projectId);
+                  if (!orig) return;
+                  const copy: StudioProjectRecord = {
+                    ...JSON.parse(JSON.stringify(orig)),
+                    id: `proj-${Date.now()}`,
+                    name: `${orig.name} (Copy)`,
+                    createdAt: Date.now(),
+                    updatedAt: Date.now(),
+                  };
+                  setProjects((prev) => [copy, ...prev]);
+                  recordActivity('Project Save', `Duplicated project "${orig.name}"`);
+                }}
+                onDeleteProject={(projectId) => {
+                  if (!canDeleteProject) {
+                    reportBlockedAction(BANGLA_WORKFLOW_MESSAGES.deleteLocked, `Delete Project ${projectId}`);
+                    return;
+                  }
+                  setProjects((prev) => prev.filter((x) => x.id !== projectId));
+                  recordActivity('Project Save', `Deleted project ${projectId}`);
+                }}
+                onExportProjectsJson={() => {
+                  const blob = new Blob(
+                    [
+                      JSON.stringify(
+                        {
+                          projects,
+                          customTemplates,
+                          customDimensions,
+                          customBackgrounds,
+                          approvalRecords,
+                        },
+                        null,
+                        2
+                      ),
+                    ],
+                    { type: 'application/json' }
+                  );
+                  const fileName = `allura_projects_backup_${new Date().toISOString().slice(0, 10)}.json`;
+                  void triggerBlobDownload(blob, fileName, 5000)
+                    .then(() => {
+                      setTotalDownloadsCount((n) => n + 1);
+                      recordActivity('Download', `Exported ${fileName}`);
+                    })
+                    .catch(() => {});
+                }}
+                onImportProjectsJson={(file) => {
+                  const reader = new FileReader();
+                  reader.onload = () => {
+                    try {
+                      const parsed = JSON.parse(String(reader.result));
+                      const mergeById = <T extends { id: string }>(incoming: T[], prev: T[]) => {
+                        const map = new Map<string, T>();
+                        prev.forEach((item) => map.set(item.id, item));
+                        incoming.forEach((item) => map.set(item.id, item));
+                        return Array.from(map.values());
+                      };
+                      let restoredCount = 0;
+                      if (Array.isArray(parsed.projects)) {
+                        setProjects((prev) => mergeById(parsed.projects, prev));
+                        restoredCount += parsed.projects.length;
+                      }
+                      if (Array.isArray(parsed.customTemplates)) {
+                        setCustomTemplates((prev) => mergeById(parsed.customTemplates, prev));
+                      }
+                      if (Array.isArray(parsed.customDimensions)) {
+                        setCustomDimensions((prev) => mergeById(parsed.customDimensions, prev));
+                      }
+                      if (Array.isArray(parsed.customBackgrounds)) {
+                        setCustomBackgrounds((prev) => mergeById(parsed.customBackgrounds, prev));
+                      }
+                      if (Array.isArray(parsed.approvalRecords)) {
+                        setApprovalRecords((prev) => mergeById(parsed.approvalRecords, prev));
+                      }
+                      setBannerNotice(`Recovered ${restoredCount} project(s) & workspace assets from JSON backup.`);
+                      recordActivity('Project Save', `Recovered ${restoredCount} projects from JSON backup`);
+                    } catch {
+                      setBannerNotice('Invalid JSON project backup file.');
+                    }
+                  };
+                  reader.readAsText(file);
+                }}
+              />
+            </ModuleErrorBoundary>
           )}
 
           {activeTab === 'history' && (
-            <HistoryView language={language} history={processingHistory} />
+            <ModuleErrorBoundary moduleName="Processing History">
+              <HistoryView language={language} history={processingHistory} />
+            </ModuleErrorBoundary>
           )}
 
           {isSuperAdmin && activeTab === 'activity' && (
-            <ActivityLogView
-              language={language}
-              logs={activityLog}
-              processingHistory={processingHistory}
-              approvalRecords={approvalRecords}
-              activeActorName={actorName}
-              activeRole={currentRole}
-              isSuperAdmin={isSuperAdmin}
-            />
+            <ModuleErrorBoundary moduleName="Activity Log">
+              <ActivityLogView
+                language={language}
+                logs={activityLog}
+                processingHistory={processingHistory}
+                approvalRecords={approvalRecords}
+                activeActorName={actorName}
+                activeRole={currentRole}
+                isSuperAdmin={isSuperAdmin}
+              />
+            </ModuleErrorBoundary>
           )}
 
           {isSuperAdmin && activeTab === 'settings' && (
-            <SettingsPermissionsView
-              language={language}
-              onChangeLanguage={setLanguage}
-              currentRole={currentRole}
-              actorName={actorName}
-              isSuperAdmin={isSuperAdmin}
-              canConnectTools={canConnectTools}
-              canvaToolEnabled={enabledTools.canva}
-              onChangeRole={(role) => {
-                if (!isSuperAdmin) return;
-                setCurrentRole(role);
-              }}
-              onChangeActorName={(name) => {
-                if (!isSuperAdmin) return;
-                setActorName(name);
-              }}
-              rolePermissions={rolePermissions}
-              onToggleRolePermission={(role, key) => {
-                if (!isSuperAdmin) return;
-                setRolePermissions((prev) => ({
-                  ...prev,
-                  [role]: { ...prev[role], [key]: !prev[role][key] },
-                }));
-              }}
-              activeBrand={activeBrand}
-              onImportCanvaTemplates={(imported, openFirstInStudio) => {
-                if (imported.length === 0) return;
-                setCustomTemplates((prev) => {
-                  const map = new Map(prev.map((t) => [t.id, t]));
-                  imported.forEach((t) => map.set(t.id, t));
-                  return Array.from(map.values());
-                });
-                recordActivity(
-                  'Design Edit',
-                  `Imported ${imported.length} Canva design template(s) into workspace`
-                );
-                if (openFirstInStudio) {
-                  setActiveTemplateId(imported[0].id);
-                  setActiveTab('studio');
-                }
-                setBannerNotice(
-                  `Imported ${imported.length} Canva template(s) into AlluraVentures Global workspace.`
-                );
-              }}
-            />
+            <ModuleErrorBoundary moduleName="Settings & Permissions">
+              <SettingsPermissionsView
+                language={language}
+                onChangeLanguage={setLanguage}
+                currentRole={currentRole}
+                actorName={actorName}
+                isSuperAdmin={isSuperAdmin}
+                canConnectTools={canConnectTools}
+                canvaToolEnabled={enabledTools.canva}
+                onChangeRole={(role) => {
+                  if (!isSuperAdmin) return;
+                  setCurrentRole(role);
+                }}
+                onChangeActorName={(name) => {
+                  if (!isSuperAdmin) return;
+                  setActorName(name);
+                }}
+                rolePermissions={rolePermissions}
+                onToggleRolePermission={(role, key) => {
+                  if (!isSuperAdmin) return;
+                  setRolePermissions((prev) => ({
+                    ...prev,
+                    [role]: { ...prev[role], [key]: !prev[role][key] },
+                  }));
+                }}
+                activeBrand={activeBrand}
+                onImportCanvaTemplates={(imported, openFirstInStudio) => {
+                  if (imported.length === 0) return;
+                  setCustomTemplates((prev) => {
+                    const map = new Map(prev.map((t) => [t.id, t]));
+                    imported.forEach((t) => map.set(t.id, t));
+                    return Array.from(map.values());
+                  });
+                  recordActivity(
+                    'Design Edit',
+                    `Imported ${imported.length} Canva design template(s) into workspace`
+                  );
+                  if (openFirstInStudio) {
+                    setActiveTemplateId(imported[0].id);
+                    setActiveTab('studio');
+                  }
+                  setBannerNotice(
+                    `Imported ${imported.length} Canva template(s) into AlluraVentures Global workspace.`
+                  );
+                }}
+                deepLinkSector={deepLinkTarget?.tab === 'settings' ? deepLinkTarget.sector || null : null}
+              />
+            </ModuleErrorBoundary>
+          )}
+
+          {activeTab === 'master-automation' && (
+            <ModuleErrorBoundary moduleName="Master Wings Automation Engine">
+              <MasterWingsAutomationEngine
+                language={language}
+                currentMemberEmail={currentUser.identifier}
+                onSelectWing={(wingName) => {
+                  const match = brands.find((b) => b.name === wingName);
+                  if (match) setActiveBrandId(match.id);
+                }}
+              />
+            </ModuleErrorBoundary>
+          )}
+
+          {activeTab === 'order-tracker' && (
+            <ModuleErrorBoundary moduleName="Customer Query & Order Tracker">
+              <CustomerQueryAndOrderTracker
+                language={language}
+                currentMemberEmail={currentUser.identifier}
+              />
+            </ModuleErrorBoundary>
+          )}
+
+          {isSuperAdmin && activeTab === 'whitelist-admin' && (
+            <ModuleErrorBoundary moduleName="Super Admin 20-Email Whitelist">
+              <SuperAdminWhitelistManagerView
+                language={language}
+                currentMemberEmail={currentUser.identifier}
+              />
+            </ModuleErrorBoundary>
           )}
 
           {isSuperAdmin && activeTab === 'admin-control' && (
-            <AdminControlTowerView
-              language={language}
-              currentUser={currentUser}
-              enabledTools={enabledTools}
-              customFilters={customFilters}
-              onGlobalConfigSaved={handleGlobalConfigSaved}
-              onOpenSelfTestModal={() => setShowSelfTestModal(true)}
-              onOpenCanvaSettings={() => setActiveTab('settings')}
-            />
+            <ModuleErrorBoundary moduleName="Admin Control Tower">
+              <AdminControlTowerView
+                language={language}
+                currentUser={currentUser}
+                enabledTools={enabledTools}
+                customFilters={customFilters}
+                deepLink={deepLinkTarget}
+                onGlobalConfigSaved={handleGlobalConfigSaved}
+                onOpenSelfTestModal={() => setShowSelfTestModal(true)}
+                onOpenCanvaSettings={() => setActiveTab('settings')}
+                brands={brands}
+                customTemplates={customTemplates}
+                customBackgrounds={customBackgrounds}
+                customDimensions={customDimensions}
+                projects={projects}
+                onRestoreSnapshot={handleRestoreSnapshot}
+              />
+            </ModuleErrorBoundary>
           )}
           </Suspense>
         </main>
@@ -4494,7 +5429,7 @@ export default function App() {
         </Suspense>
       )}
 
-      {adminDownloadPrompt && (
+      {isSuperAdmin && adminDownloadPrompt && (
         <Suspense fallback={null}>
           <AdminDownloadPromptModal
             language={language}
@@ -4547,6 +5482,45 @@ export default function App() {
           />
         </Suspense>
       )}
+
+      {showHealthSafetyModal && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
+          <div className="bg-white rounded-2xl max-w-4xl w-full p-6 shadow-2xl relative max-h-[90vh] overflow-y-auto border border-slate-200">
+            <SystemHealthPanel
+              language={language}
+              isSuperAdmin={isSuperAdmin}
+              brands={brands}
+              customTemplates={customTemplates}
+              customBackgrounds={customBackgrounds}
+              customDimensions={customDimensions}
+              projects={projects}
+              onRestoreSnapshot={handleRestoreSnapshot}
+              onCloseModal={() => setShowHealthSafetyModal(false)}
+            />
+          </div>
+        </div>
+      )}
+
+      {showDemoPpt && (
+        <Suspense fallback={null}>
+          <InteractiveDemoPptModal
+            isOpen={showDemoPpt}
+            onClose={() => setShowDemoPpt(false)}
+            language={language}
+          />
+        </Suspense>
+      )}
+
+      <FloatingVoiceAssistant
+        language={language}
+        onCommandReceived={handleVoiceCommand}
+      />
+
+      <InstallAppModal
+        language={language}
+        isOpen={showInstallModal && !deferredInstallPrompt && !isAppInstalled}
+        onClose={() => setShowInstallModal(false)}
+      />
     </div>
   );
 }

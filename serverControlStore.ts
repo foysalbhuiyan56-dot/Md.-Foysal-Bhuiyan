@@ -15,6 +15,55 @@ export const SUPER_ADMIN_PHONE = (
 export const WORKSPACE_OWNER_NAME = 'Foysal Bhuiyan';
 export const ADMIN_RELAY_INBOX = 'alluracart@gmail.com';
 
+export const PREAUTHORIZED_TEAM_ACCOUNTS: Array<{
+  id: string;
+  email: string;
+  displayName: string;
+  role: EmployeeRole;
+}> = [
+  {
+    id: 'usr-team-foysalbhuiyan',
+    email: 'alluracart.foysalbhuiyan@gmail.com',
+    displayName: 'Foysal Bhuiyan (AlluraCart Team)',
+    role: 'Editor',
+  },
+  {
+    id: 'usr-team-hasan',
+    email: 'alluracart.hasan@gmail.com',
+    displayName: 'Hasan (AlluraCart Team)',
+    role: 'Editor',
+  },
+  {
+    id: 'usr-team-kajoli',
+    email: 'alluracart.kajoli@gmail.com',
+    displayName: 'Kajoli (AlluraCart Team)',
+    role: 'Editor',
+  },
+  {
+    id: 'usr-team-kakoli',
+    email: 'alluracart.kakoli@gmail.com',
+    displayName: 'Kakoli (AlluraCart Team)',
+    role: 'Editor',
+  },
+  {
+    id: 'usr-team-ishan',
+    email: 'alluracart.ishan@gmail.com',
+    displayName: 'Ishan (AlluraCart Team)',
+    role: 'Editor',
+  },
+  {
+    id: 'usr-team-rabbi',
+    email: 'alluracart.rabbi@gmail.com',
+    displayName: 'Rabbi (AlluraCart Team)',
+    role: 'Editor',
+  },
+];
+
+export function isPreauthorizedTeamEmail(email?: string | null): boolean {
+  const clean = (email || '').trim().toLowerCase();
+  return PREAUTHORIZED_TEAM_ACCOUNTS.some((a) => a.email === clean);
+}
+
 export type EmployeeRole =
   | 'Administrator'
   | 'Designer'
@@ -333,6 +382,37 @@ export function buildLockedStaffPermissions(): Record<ClickPermissionKey, boolea
   };
 }
 
+export function buildTeamWorkerPermissions(): Record<ClickPermissionKey, boolean> {
+  return {
+    tab_overview: true,
+    tab_upload: true,
+    tab_studio: true,
+    tab_wing_website: true,
+    tab_wing_social: true,
+    tab_wing_branding: true,
+    tab_wing_product: true,
+    tab_templates: true,
+    tab_backgrounds: true,
+    tab_brands: true,
+    tab_processing: true,
+    tab_bulk: true,
+    tab_qc: true,
+    tab_approval: true,
+    tab_export: true,
+    tab_projects: true,
+    tab_history: true,
+    tab_activity: false,
+    tab_settings: false,
+    action_upload: true,
+    action_edit_design: true,
+    action_duplicate_project_tpl: true,
+    action_delete_project: false,
+    action_download: true,
+    action_connect_tools: true,
+    action_copy_code_share: false,
+  };
+}
+
 export const ALL_STAFF_WING_PERMISSION_KEYS: ClickPermissionKey[] = [
   'tab_overview',
   'tab_wing_website',
@@ -441,6 +521,25 @@ function createInitialDb(): StoredControlDatabase {
     lastLoginAt: null,
   };
 
+  const teamUsers: StoredUserRecord[] = PREAUTHORIZED_TEAM_ACCOUNTS.map((acct) => ({
+    id: acct.id,
+    identifier: acct.email,
+    email: acct.email,
+    phone: '',
+    displayName: acct.displayName,
+    role: acct.role,
+    isSuperAdmin: false,
+    status: 'active',
+    passwordHash: hashSecret(crypto.randomBytes(12).toString('hex')),
+    adminVisiblePassword: 'Google Sign-In',
+    passwordResetRequestedAt: null,
+    pendingCredentialChange: null,
+    clickPermissions: buildTeamWorkerPermissions(),
+    createdAt: now,
+    updatedAt: now,
+    lastLoginAt: null,
+  }));
+
   return {
     adminPasswordConfigured: true,
     adminRecoveryHashes: initialCodes.hashes,
@@ -489,7 +588,7 @@ function createInitialDb(): StoredControlDatabase {
     appShares: [],
     aiToolsFilterSeeded: true,
     studioAccessFilterSeeded: true,
-    users: [adminUser],
+    users: [adminUser, ...teamUsers],
     accessRequests: [],
     auditLogs: [],
     downloads: [],
@@ -562,6 +661,40 @@ export function getControlDb(): StoredControlDatabase {
         for (const f of parsed.customFilters) {
           if (f.id === 'flt-ai-tools-free' && f.category !== '233+ Free AI Tools') {
             f.category = '233+ Free AI Tools';
+            dirty = true;
+          }
+        }
+        // Ensure pre-authorized team member accounts exist & carry active worker permissions
+        const nowSeed = Date.now();
+        for (const acct of PREAUTHORIZED_TEAM_ACCOUNTS) {
+          const existingTeam = parsed.users.find(
+            (u) => (u.email || '').toLowerCase() === acct.email
+          );
+          if (!existingTeam) {
+            parsed.users.push({
+              id: acct.id,
+              identifier: acct.email,
+              email: acct.email,
+              phone: '',
+              displayName: acct.displayName,
+              role: acct.role,
+              isSuperAdmin: false,
+              status: 'active',
+              passwordHash: hashSecret(crypto.randomBytes(12).toString('hex')),
+              adminVisiblePassword: 'Google Sign-In',
+              passwordResetRequestedAt: null,
+              pendingCredentialChange: null,
+              clickPermissions: buildTeamWorkerPermissions(),
+              createdAt: nowSeed,
+              updatedAt: nowSeed,
+              lastLoginAt: null,
+            });
+            dirty = true;
+          } else if (existingTeam.status !== 'revoked' && existingTeam.role === 'Viewer') {
+            existingTeam.role = acct.role;
+            existingTeam.status = 'active';
+            existingTeam.clickPermissions = buildTeamWorkerPermissions();
+            existingTeam.updatedAt = nowSeed;
             dirty = true;
           }
         }

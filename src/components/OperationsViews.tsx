@@ -1,4 +1,4 @@
-import React, { Suspense, lazy, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useState } from 'react';
 import {
   Activity,
   CheckCircle2,
@@ -632,16 +632,16 @@ export const ActivityLogView: React.FC<{
           <table className="w-full text-xs text-left">
             <thead className="bg-slate-50 text-slate-600 border-b border-slate-200">
               <tr>
-                <th className="py-3 px-4">Operator &amp; Role</th>
-                <th className="py-3 px-3 text-right">Uploads</th>
-                <th className="py-3 px-3 text-right">Design Edits</th>
-                <th className="py-3 px-3 text-right">Batch Jobs</th>
-                <th className="py-3 px-3 text-right">Outputs</th>
-                <th className="py-3 px-3 text-right">Submitted</th>
-                <th className="py-3 px-3 text-right">Decided</th>
-                <th className="py-3 px-3 text-right">Exports</th>
-                <th className="py-3 px-3 text-right">Actions</th>
-                <th className="py-3 px-4">Last Active</th>
+                <th className="py-3 px-4">{language === 'bn' ? 'অপারেটর ও রোল' : 'Operator & Role'}</th>
+                <th className="py-3 px-3 text-right">{language === 'bn' ? 'আপলোড' : 'Uploads'}</th>
+                <th className="py-3 px-3 text-right">{language === 'bn' ? 'ডিজাইন এডিট' : 'Design Edits'}</th>
+                <th className="py-3 px-3 text-right">{language === 'bn' ? 'ব্যাচ জব' : 'Batch Jobs'}</th>
+                <th className="py-3 px-3 text-right">{language === 'bn' ? 'আউটপুট' : 'Outputs'}</th>
+                <th className="py-3 px-3 text-right">{language === 'bn' ? 'জমা' : 'Submitted'}</th>
+                <th className="py-3 px-3 text-right">{language === 'bn' ? 'সিদ্ধান্ত' : 'Decided'}</th>
+                <th className="py-3 px-3 text-right">{language === 'bn' ? 'এক্সপোর্ট' : 'Exports'}</th>
+                <th className="py-3 px-3 text-right">{language === 'bn' ? 'মোট কাজ' : 'Actions'}</th>
+                <th className="py-3 px-4">{language === 'bn' ? 'সর্বশেষ সক্রিয়' : 'Last Active'}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 tabular-nums">
@@ -664,7 +664,7 @@ export const ActivityLogView: React.FC<{
                       <span className="text-slate-500">· {row.role}</span>
                       {row.actorName === activeActorName && (
                         <span className="ml-2 text-[10px] font-semibold text-blue-700">
-                          (Current)
+                          {language === 'bn' ? '(বর্তমান)' : '(Current)'}
                         </span>
                       )}
                     </td>
@@ -681,6 +681,8 @@ export const ActivityLogView: React.FC<{
                     <td className="py-2.5 px-4 text-slate-500 whitespace-nowrap">
                       {row.lastActiveAt > 0
                         ? new Date(row.lastActiveAt).toLocaleString()
+                        : language === 'bn'
+                        ? 'এখনো কোনো কাজ নেই'
                         : 'No actions yet'}
                     </td>
                   </tr>
@@ -706,7 +708,9 @@ export const ActivityLogView: React.FC<{
                 onChange={(e) => setSelectedOperator(e.target.value)}
                 className="px-2.5 py-1.5 border border-slate-300 rounded-md bg-white text-slate-800"
               >
-                <option value="ALL">All Staff ({operatorNames.length})</option>
+                <option value="ALL">
+                  {language === 'bn' ? `সব কর্মী (${operatorNames.length})` : `All Staff (${operatorNames.length})`}
+                </option>
                 {operatorNames.map((name) => (
                   <option key={name} value={name}>
                     {name}
@@ -722,7 +726,9 @@ export const ActivityLogView: React.FC<{
                 onChange={(e) => setSelectedAction(e.target.value)}
                 className="px-2.5 py-1.5 border border-slate-300 rounded-md bg-white text-slate-800"
               >
-                <option value="ALL">All Actions ({logs.length})</option>
+                <option value="ALL">
+                  {language === 'bn' ? `সব অ্যাকশন (${logs.length})` : `All Actions (${logs.length})`}
+                </option>
                 {actionTypes.map((act) => (
                   <option key={act} value={act}>
                     {act}
@@ -798,6 +804,7 @@ export const SettingsPermissionsView: React.FC<{
   onToggleRolePermission: (role: EmployeeRole, key: keyof RolePermissions) => void;
   activeBrand?: BrandProfile;
   onImportCanvaTemplates?: (templates: DesignTemplate[], openFirstInStudio?: boolean) => void;
+  deepLinkSector?: string | null;
 }> = ({
   language,
   onChangeLanguage,
@@ -812,8 +819,19 @@ export const SettingsPermissionsView: React.FC<{
   onToggleRolePermission,
   activeBrand,
   onImportCanvaTemplates,
+  deepLinkSector = null,
 }) => {
   const canManage = isSuperAdmin && rolePermissions[currentRole].canDeleteOrManageSettings;
+
+  useEffect(() => {
+    if (!deepLinkSector) return;
+    const id = deepLinkSector === 'canva' ? 'settings-canva-section' : deepLinkSector === 'rbac' ? 'settings-rbac-section' : '';
+    if (!id) return;
+    const timer = window.setTimeout(() => {
+      document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 80);
+    return () => window.clearTimeout(timer);
+  }, [deepLinkSector]);
 
   return (
     <div className="space-y-6">
@@ -894,24 +912,26 @@ export const SettingsPermissionsView: React.FC<{
 
       {/* Integrations Panel (Canva Connect OAuth & Proxy Template Sync) */}
       {activeBrand && onImportCanvaTemplates && canvaToolEnabled && (
-        <Suspense
-          fallback={
-            <div className="bg-white border border-slate-200 rounded-xl p-4 text-xs text-slate-500">
-              Loading Integrations Panel…
-            </div>
-          }
-        >
-          <CanvaIntegrationsPanel
-            language={language}
-            activeBrand={activeBrand}
-            canManageSettings={isSuperAdmin || canConnectTools}
-            onImportTemplates={onImportCanvaTemplates}
-          />
-        </Suspense>
+        <div id="settings-canva-section">
+          <Suspense
+            fallback={
+              <div className="bg-white border border-slate-200 rounded-xl p-4 text-xs text-slate-500">
+                Loading Integrations Panel…
+              </div>
+            }
+          >
+            <CanvaIntegrationsPanel
+              language={language}
+              activeBrand={activeBrand}
+              canManageSettings={isSuperAdmin || canConnectTools}
+              onImportTemplates={onImportCanvaTemplates}
+            />
+          </Suspense>
+        </div>
       )}
 
       {/* Role Permission Matrix */}
-      <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
+      <div id="settings-rbac-section" className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
         <div className="flex items-center justify-between">
           <h2 className="text-sm font-semibold text-slate-900">
             6-Role Permission Matrix

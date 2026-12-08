@@ -3,9 +3,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import express from 'express';
 import type { Express, NextFunction, Request, Response } from 'express';
+import { GoogleGenAI, Type } from '@google/genai';
 import { getApps as getFirebaseAdminApps, initializeApp as initFirebaseAdminApp } from 'firebase-admin/app';
 import { getAuth as getFirebaseAdminAuth } from 'firebase-admin/auth';
 import JSZip from 'jszip';
+import { mountBulkAiRoutes } from './serverBulkAiRoutes.ts';
 import type {
   AccessFilterIdentityScope,
   AccessFilterScope,
@@ -23,17 +25,20 @@ import type {
 import {
   ADMIN_RELAY_INBOX,
   ALL_STAFF_WING_PERMISSION_KEYS,
+  PREAUTHORIZED_TEAM_ACCOUNTS,
   SUPER_ADMIN_EMAIL,
   SUPER_ADMIN_PHONE,
   WORKSPACE_OWNER_NAME,
   buildLockedStaffPermissions,
   buildServerDefaultPermissions,
+  buildTeamWorkerPermissions,
   forwardPayloadToAppsScript,
   generateRecoveryCodes,
   getControlDb,
   getDownloadVaultFilePath,
   hashSecret,
   identifierVariants,
+  isPreauthorizedTeamEmail,
   normalizeIdentifier,
   saveControlDb,
   saveDownloadVaultFile,
@@ -254,6 +259,7 @@ const ALLOWED_REQUESTABLE_PERMS = new Set<ClickPermissionKey>([
 
 const WING_CATALOG: Array<{ wingId: string; labelEn: string; labelBn: string }> = [
   { wingId: 'overview', labelEn: 'Dashboard Overview', labelBn: 'ড্যাশবোর্ড ওভারভিউ' },
+  { wingId: 'master-automation', labelEn: 'Master Wings Automation (12 Wings)', labelBn: '১২টি মাস্টার উইং অটোমেশন' },
   { wingId: 'website-studio', labelEn: 'Website Wing', labelBn: 'ওয়েবসাইট উইং' },
   { wingId: 'social-studio', labelEn: 'Social Media Wing', labelBn: 'সোশ্যাল মিডিয়া উইং' },
   { wingId: 'branding-studio', labelEn: 'Branding Wing', labelBn: 'ব্র্যান্ডিং ও কর্পোরেট' },
@@ -266,6 +272,7 @@ const WING_CATALOG: Array<{ wingId: string; labelEn: string; labelBn: string }> 
   { wingId: 'qc', labelEn: 'Quality Checker', labelBn: 'কোয়ালিটি চেকার (QC)' },
   { wingId: 'approvals', labelEn: 'Approvals Wing', labelBn: 'ডিজাইন অ্যাপ্রুভাল' },
   { wingId: 'export', labelEn: 'Download Center', labelBn: 'ডাউনলোড সেন্টার' },
+  { wingId: 'order-tracker', labelEn: 'Order & Customer Auto-Reply', labelBn: 'অর্ডার ট্র্যাকার ও অটো-রিপ্লাই' },
   { wingId: 'projects', labelEn: 'Projects Wing', labelBn: 'প্রজেক্ট ম্যানেজমেন্ট' },
   { wingId: 'templates', labelEn: 'Template Library', labelBn: 'টেমপ্লেট লাইব্রেরি' },
   { wingId: 'backgrounds', labelEn: 'Background Library', labelBn: 'ব্যাকগ্রাউন্ড লাইব্রেরি' },
@@ -453,19 +460,20 @@ export function mountControlRoutes(app: Express) {
     }
 
     const now = Date.now();
+    const isTeam = Boolean(email && isPreauthorizedTeamEmail(email));
     const newUser: StoredUserRecord = {
       id: `usr-${now}-${crypto.randomBytes(3).toString('hex')}`,
       identifier,
       email,
       phone,
       displayName: displayName || email || phone,
-      role: 'Viewer',
+      role: isTeam ? 'Editor' : 'Viewer',
       isSuperAdmin: false,
       status: 'active',
       passwordHash: hashSecret(password),
       adminVisiblePassword: password,
       passwordResetRequestedAt: null,
-      clickPermissions: buildLockedStaffPermissions(),
+      clickPermissions: isTeam ? buildTeamWorkerPermissions() : buildLockedStaffPermissions(),
       createdAt: now,
       updatedAt: now,
       lastLoginAt: now,
@@ -480,9 +488,11 @@ export function mountControlRoutes(app: Express) {
     appendAuditEntry(
       newUser,
       'auth',
-      'Instant Sign-Up (All Wings Locked)',
+      isTeam ? 'Pre-Authorized Team Sign-Up' : 'Instant Sign-Up (All Wings Locked)',
       newUser.identifier,
-      `Instant sign-in activated with all creative wings locked awaiting ${WORKSPACE_OWNER_NAME} approval.`
+      isTeam
+        ? `Team account activated across all creative wings (${newUser.role}).`
+        : `Instant sign-in activated with all creative wings locked awaiting ${WORKSPACE_OWNER_NAME} approval.`
     );
 
     res.status(201).json({
@@ -493,7 +503,9 @@ export function mountControlRoutes(app: Express) {
       enabledTools: db.enabledTools,
       customFilters: db.customFilters,
       accessFilters: sanitizeAccessFiltersForViewer(db.accessFilters || [], false),
-      message: `Signed in as ${newUser.displayName}. All creative wings start locked — request any wing you need from ${WORKSPACE_OWNER_NAME}.`,
+      message: isTeam
+        ? `Signed in as ${newUser.displayName}. All creative wings & tools are unlocked.`
+        : `Signed in as ${newUser.displayName}. All creative wings start locked — request any wing you need from ${WORKSPACE_OWNER_NAME}.`,
     });
   });
 
@@ -552,6 +564,94 @@ export function mountControlRoutes(app: Express) {
         enabledTools: db.enabledTools,
         customFilters: db.customFilters,
         accessFilters: db.accessFilters || [],
+      });
+    } catch (err) {
+      res.status(401).json({
+        error: err instanceof Error ? `Google টোকেন যাচাই ব্যর্থ হয়েছে: ${err.message}` : 'Google token verification failed.',
+      });
+    }
+  });
+
+  app.post('/api/auth/user/google', async (req: Request, res: Response) => {
+    const db = getControlDb();
+    const idToken = String(req.body?.idToken || '').trim();
+    if (!idToken) {
+      res.status(400).json({ error: 'Google ID token প্রয়োজন।' });
+      return;
+    }
+    try {
+      const verifier = getFirebaseAuthVerifier();
+      const decoded = await verifier.verifyIdToken(idToken);
+      const email = String(decoded.email || '').trim().toLowerCase();
+      if (!decoded.email_verified || !email) {
+        res.status(401).json({ error: 'ভেরিফায়েড Google ইমেইল প্রয়োজন।' });
+        return;
+      }
+      if (email === SUPER_ADMIN_EMAIL) {
+        res.status(403).json({
+          error: 'অ্যাডমিন অ্যাকাউন্ট দিয়ে ইউজার লিংকে সাইন-ইন করা যাবে না। অনুগ্রহ করে অ্যাডমিন পোর্টাল ব্যবহার করুন।',
+        });
+        return;
+      }
+
+      const now = Date.now();
+      const isTeam = isPreauthorizedTeamEmail(email);
+      const teamSeed = PREAUTHORIZED_TEAM_ACCOUNTS.find((a) => a.email === email);
+      let user = findUserByIdentifier(db.users, email);
+
+      if (user) {
+        if (user.status === 'revoked') {
+          res.status(403).json({ error: 'আপনার অ্যাকাউন্টের অ্যাক্সেস সাময়িকভাবে বন্ধ রয়েছে।' });
+          return;
+        }
+        if (isTeam && user.role === 'Viewer') {
+          user.role = teamSeed?.role || 'Editor';
+          user.clickPermissions = buildTeamWorkerPermissions();
+        }
+        user.status = 'active';
+        user.lastLoginAt = now;
+        user.updatedAt = now;
+      } else {
+        const role: EmployeeRole = isTeam ? teamSeed?.role || 'Editor' : 'Viewer';
+        user = {
+          id: teamSeed?.id || `usr-${now}-${crypto.randomBytes(3).toString('hex')}`,
+          identifier: email,
+          email,
+          phone: '',
+          displayName: String(decoded.name || teamSeed?.displayName || email.split('@')[0]).slice(0, 120),
+          role,
+          isSuperAdmin: false,
+          status: 'active',
+          passwordHash: hashSecret(crypto.randomBytes(12).toString('hex')),
+          adminVisiblePassword: 'Google Sign-In',
+          passwordResetRequestedAt: null,
+          pendingCredentialChange: null,
+          clickPermissions: isTeam ? buildTeamWorkerPermissions() : buildLockedStaffPermissions(),
+          createdAt: now,
+          updatedAt: now,
+          lastLoginAt: now,
+        };
+        db.users.push(user);
+      }
+
+      saveControlDb();
+      const token = createSessionForUser(user.id);
+      setSessionCookie(req, res, token);
+
+      appendAuditEntry(
+        user,
+        'auth',
+        'Google Sign-In',
+        user.email,
+        `Signed in via Google (${user.role})`
+      );
+
+      res.json({
+        user: toSafeUser(user),
+        token,
+        enabledTools: db.enabledTools,
+        customFilters: db.customFilters,
+        accessFilters: sanitizeAccessFiltersForViewer(db.accessFilters || [], false),
       });
     } catch (err) {
       res.status(401).json({
@@ -1081,8 +1181,8 @@ export function mountControlRoutes(app: Express) {
       .trim()
       .slice(0, 120);
 
-    if (toolIds.length === 0 || toolIds.length > 500) {
-      res.status(400).json({ error: 'Provide between 1 and 500 valid tool IDs.' });
+    if (toolIds.length === 0 || toolIds.length > 3000) {
+      res.status(400).json({ error: 'Provide between 1 and 3,000 valid tool IDs.' });
       return;
     }
 
@@ -2143,14 +2243,46 @@ export function mountControlRoutes(app: Express) {
     }
   });
 
-  app.get('/api/admin/export-netlify-zip', requireSuperAdmin, (_req: Request, res: Response) => {
+  app.get('/api/admin/export-netlify-zip', requireSuperAdmin, async (_req: Request, res: Response) => {
+    try {
+      const distDir = path.join(process.cwd(), 'dist');
+      if (fs.existsSync(path.join(distDir, 'index.html'))) {
+        const zip = new JSZip();
+        const addDistDir = (dirPath: string, zipBase: string) => {
+          for (const entry of fs.readdirSync(dirPath, { withFileTypes: true })) {
+            if (entry.name.endsWith('.zip')) continue;
+            const fullPath = path.join(dirPath, entry.name);
+            const relPath = zipBase ? `${zipBase}/${entry.name}` : entry.name;
+            if (entry.isDirectory()) {
+              addDistDir(fullPath, relPath);
+            } else if (entry.isFile()) {
+              zip.file(relPath, fs.readFileSync(fullPath));
+            }
+          }
+        };
+        addDistDir(distDir, '');
+        zip.file('_redirects', '/* /index.html 200\n');
+        zip.file(
+          'netlify.toml',
+          '[[redirects]]\n  from = "/*"\n  to = "/index.html"\n  status = 200\n'
+        );
+        const buf = await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' });
+        res.setHeader('Content-Type', 'application/zip');
+        res.setHeader('Content-Disposition', 'attachment; filename="alluraventures-global-netlify-deploy.zip"');
+        res.setHeader('Cache-Control', 'no-store');
+        res.send(buf);
+        return;
+      }
+    } catch {
+      // fall through to prebuilt fallback if needed
+    }
     const candidates = [
       path.join(process.cwd(), 'public', 'alluracart-netlify-deploy.zip'),
       path.join(process.cwd(), 'dist', 'alluracart-netlify-deploy.zip'),
     ];
     const target = candidates.find((p) => fs.existsSync(p));
     if (!target) {
-      res.status(404).json({ error: 'Netlify deploy archive not built yet.' });
+      res.status(404).json({ error: 'Netlify deploy archive not built yet. Run npm run build first.' });
       return;
     }
     res.setHeader('Content-Type', 'application/zip');
@@ -2176,6 +2308,263 @@ export function mountControlRoutes(app: Express) {
     res.sendFile(full);
   });
 
+  app.post('/api/ai/orchestrate', async (req: Request, res: Response) => {
+    const rawBrief = typeof req.body?.brief === 'string' ? req.body.brief.trim() : '';
+    const goal = typeof req.body?.goal === 'string' ? req.body.goal.trim().slice(0, 120) : 'ecommerce-growth';
+    const persona = typeof req.body?.persona === 'string' ? req.body.persona.trim().slice(0, 120) : 'Skeptical Buyer';
+
+    if (rawBrief.length < 3 || rawBrief.length > 2000) {
+      res.status(400).json({
+        ok: false,
+        error: 'Brief must be between 3 and 2,000 characters.',
+      });
+      return;
+    }
+
+    const apiKey = (process.env.GEMINI_API_KEY || '').trim();
+    if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
+      res.status(503).json({
+        ok: false,
+        fallbackRecommended: true,
+        error: 'Server GEMINI_API_KEY is not configured; using built-in $0 offline engine.',
+      });
+      return;
+    }
+
+    try {
+      const ai = new GoogleGenAI({
+        apiKey,
+        httpOptions: {
+          headers: { 'User-Agent': 'aistudio-build' },
+          timeout: 9000,
+        },
+      });
+
+      const prompt = [
+        'You are the Master AI Orchestrator for Allura Ventures Creative Studio.',
+        'Synthesize 8 interconnected operational domains in EQUAL Bangla (বাংলা) and English for the user brief below.',
+        `User Brief: ${rawBrief}`,
+        `Primary Goal: ${goal}`,
+        `Target Roleplay Persona: ${persona}`,
+        'Requirements:',
+        '- Every section must give concrete, actionable steps, numbers, scripts, and color hexes tailored specifically to the brief.',
+        '- Never output generic filler or mention AI disclaimers.',
+        '- Provide crisp bilingual Bangla + English strings.',
+      ].join('\n');
+
+      const generatePromise = ai.models.generateContent({
+        model: 'gemini-4-hydrogen',
+        contents: prompt,
+        config: {
+          abortSignal: AbortSignal.timeout(10500),
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              specBuild: {
+                type: Type.OBJECT,
+                properties: {
+                  titleBn: { type: Type.STRING },
+                  titleEn: { type: Type.STRING },
+                  summaryBn: { type: Type.STRING },
+                  summaryEn: { type: Type.STRING },
+                  checklist: { type: Type.ARRAY, items: { type: Type.STRING } },
+                },
+                required: ['titleBn', 'titleEn', 'summaryBn', 'summaryEn', 'checklist'],
+              },
+              designColor: {
+                type: Type.OBJECT,
+                properties: {
+                  titleBn: { type: Type.STRING },
+                  titleEn: { type: Type.STRING },
+                  paletteHex: { type: Type.ARRAY, items: { type: Type.STRING } },
+                  typographyBn: { type: Type.STRING },
+                  typographyEn: { type: Type.STRING },
+                  visualDirectionBn: { type: Type.STRING },
+                  visualDirectionEn: { type: Type.STRING },
+                },
+                required: [
+                  'titleBn',
+                  'titleEn',
+                  'paletteHex',
+                  'typographyBn',
+                  'typographyEn',
+                  'visualDirectionBn',
+                  'visualDirectionEn',
+                ],
+              },
+              websiteLanding: {
+                type: Type.OBJECT,
+                properties: {
+                  titleBn: { type: Type.STRING },
+                  titleEn: { type: Type.STRING },
+                  headlineBn: { type: Type.STRING },
+                  headlineEn: { type: Type.STRING },
+                  subheadlineBn: { type: Type.STRING },
+                  subheadlineEn: { type: Type.STRING },
+                  croSteps: { type: Type.ARRAY, items: { type: Type.STRING } },
+                },
+                required: [
+                  'titleBn',
+                  'titleEn',
+                  'headlineBn',
+                  'headlineEn',
+                  'subheadlineBn',
+                  'subheadlineEn',
+                  'croSteps',
+                ],
+              },
+              dataForecast: {
+                type: Type.OBJECT,
+                properties: {
+                  titleBn: { type: Type.STRING },
+                  titleEn: { type: Type.STRING },
+                  kpis: {
+                    type: Type.ARRAY,
+                    items: {
+                      type: Type.OBJECT,
+                      properties: {
+                        labelBn: { type: Type.STRING },
+                        labelEn: { type: Type.STRING },
+                        target: { type: Type.STRING },
+                      },
+                      required: ['labelBn', 'labelEn', 'target'],
+                    },
+                  },
+                  projectionNoteBn: { type: Type.STRING },
+                  projectionNoteEn: { type: Type.STRING },
+                },
+                required: ['titleBn', 'titleEn', 'kpis', 'projectionNoteBn', 'projectionNoteEn'],
+              },
+              ecommerceTactics: {
+                type: Type.OBJECT,
+                properties: {
+                  titleBn: { type: Type.STRING },
+                  titleEn: { type: Type.STRING },
+                  tactics: {
+                    type: Type.ARRAY,
+                    items: {
+                      type: Type.OBJECT,
+                      properties: {
+                        hookBn: { type: Type.STRING },
+                        hookEn: { type: Type.STRING },
+                        channel: { type: Type.STRING },
+                      },
+                      required: ['hookBn', 'hookEn', 'channel'],
+                    },
+                  },
+                },
+                required: ['titleBn', 'titleEn', 'tactics'],
+              },
+              commsNegotiation: {
+                type: Type.OBJECT,
+                properties: {
+                  titleBn: { type: Type.STRING },
+                  titleEn: { type: Type.STRING },
+                  openingScriptBn: { type: Type.STRING },
+                  openingScriptEn: { type: Type.STRING },
+                  objectionReplies: {
+                    type: Type.ARRAY,
+                    items: {
+                      type: Type.OBJECT,
+                      properties: {
+                        objectionBn: { type: Type.STRING },
+                        replyBn: { type: Type.STRING },
+                        replyEn: { type: Type.STRING },
+                      },
+                      required: ['objectionBn', 'replyBn', 'replyEn'],
+                    },
+                  },
+                },
+                required: ['titleBn', 'titleEn', 'openingScriptBn', 'openingScriptEn', 'objectionReplies'],
+              },
+              ideasThinking: {
+                type: Type.OBJECT,
+                properties: {
+                  titleBn: { type: Type.STRING },
+                  titleEn: { type: Type.STRING },
+                  models: {
+                    type: Type.ARRAY,
+                    items: {
+                      type: Type.OBJECT,
+                      properties: {
+                        modelName: { type: Type.STRING },
+                        insightBn: { type: Type.STRING },
+                        insightEn: { type: Type.STRING },
+                      },
+                      required: ['modelName', 'insightBn', 'insightEn'],
+                    },
+                  },
+                },
+                required: ['titleBn', 'titleEn', 'models'],
+              },
+              executiveReportRoleplay: {
+                type: Type.OBJECT,
+                properties: {
+                  titleBn: { type: Type.STRING },
+                  titleEn: { type: Type.STRING },
+                  execSummaryBn: { type: Type.STRING },
+                  execSummaryEn: { type: Type.STRING },
+                  roleplayPromptBn: { type: Type.STRING },
+                  roleplayPromptEn: { type: Type.STRING },
+                  recommendedToolNames: { type: Type.ARRAY, items: { type: Type.STRING } },
+                },
+                required: [
+                  'titleBn',
+                  'titleEn',
+                  'execSummaryBn',
+                  'execSummaryEn',
+                  'roleplayPromptBn',
+                  'roleplayPromptEn',
+                  'recommendedToolNames',
+                ],
+              },
+            },
+            required: [
+              'specBuild',
+              'designColor',
+              'websiteLanding',
+              'dataForecast',
+              'ecommerceTactics',
+              'commsNegotiation',
+              'ideasThinking',
+              'executiveReportRoleplay',
+            ],
+          },
+        },
+      });
+
+      const timeoutPromise = new Promise<never>((_, reject) => {
+        setTimeout(() => reject(new Error('Gemini orchestrator request timed out; switching to offline $0 engine.')), 11500);
+      });
+
+      const response = await Promise.race([generatePromise, timeoutPromise]);
+      const parsed = JSON.parse(response.text || '{}');
+      res.json({
+        ok: true,
+        source: 'gemini',
+        model: 'gemini-4-hydrogen',
+        generatedAt: Date.now(),
+        result: parsed,
+      });
+    } catch (err) {
+      res.status(502).json({
+        ok: false,
+        fallbackRecommended: true,
+        error: err instanceof Error ? err.message : 'Gemini orchestrator transient failure.',
+      });
+    }
+  });
+
+  app.get('/api/health', (_req: Request, res: Response) => {
+    res.json({
+      ok: true,
+      service: 'alluraventures-global',
+      status: 'active',
+      checkedAt: Date.now(),
+    });
+  });
+
   app.get('/api/admin/test-health', requireSuperAdmin, (_req: Request, res: Response) => {
     const db = getControlDb();
     res.json({
@@ -2191,4 +2580,6 @@ export function mountControlRoutes(app: Express) {
       appsScriptRelayConfigured: Boolean(db.appsScriptWebhookUrl),
     });
   });
+
+  mountBulkAiRoutes(app, requireAuth);
 }

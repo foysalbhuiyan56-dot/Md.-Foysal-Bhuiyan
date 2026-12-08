@@ -613,10 +613,9 @@ export function composeStudioScene(params: ComposeSceneParams) {
       }
     } else if (layer.type === 'text') {
       const rawText = (textOverrides && textOverrides[layer.id]) || layer.text || '';
-      const fontSize = Math.max(10, (layer.fontSize ?? 28) * scaleRef);
+      const baseFontSize = Math.max(10, (layer.fontSize ?? 28) * scaleRef);
       const fontWeight = layer.fontWeight || '600';
       const fontFamily = layer.fontFamily || brand.fontFamily || 'Plus Jakarta Sans, sans-serif';
-      ctx.font = `${fontWeight} ${fontSize}px "${fontFamily}", "Noto Sans Bengali", sans-serif`;
       ctx.fillStyle = layer.textColor || '#0F172A';
       ctx.textBaseline = 'top';
       const align = layer.textAlign || 'left';
@@ -627,21 +626,43 @@ export function composeStudioScene(params: ComposeSceneParams) {
       }
 
       const anchorX = align === 'center' ? lx + lw / 2 : align === 'right' ? lx + lw : lx;
-      const words = rawText.split(' ');
-      const lines: string[] = [];
-      let current = '';
-      for (const word of words) {
-        const test = current ? `${current} ${word}` : word;
-        if (ctx.measureText(test).width > lw && current) {
-          lines.push(current);
-          current = word;
-        } else {
-          current = test;
-        }
-      }
-      if (current) lines.push(current);
+      const lineRatio = layer.lineHeight ?? 1.25;
+      const minFontSize = Math.max(10, baseFontSize * 0.65);
 
-      const lineHeight = fontSize * (layer.lineHeight ?? 1.25);
+      const computeLines = (fs: number): string[] => {
+        ctx.font = `${fontWeight} ${fs}px "${fontFamily}", "Noto Sans Bengali", sans-serif`;
+        const out: string[] = [];
+        const paragraphs = rawText.split(/\r?\n/);
+        for (const para of paragraphs) {
+          const words = para.split(/\s+/).filter(Boolean);
+          if (words.length === 0) {
+            out.push('');
+            continue;
+          }
+          let current = '';
+          for (const word of words) {
+            const test = current ? `${current} ${word}` : word;
+            if (ctx.measureText(test).width > lw && current) {
+              out.push(current);
+              current = word;
+            } else {
+              current = test;
+            }
+          }
+          if (current) out.push(current);
+        }
+        return out;
+      };
+
+      let fontSize = baseFontSize;
+      let lines = computeLines(fontSize);
+      while (fontSize > minFontSize && lh > 0 && lines.length * fontSize * lineRatio > lh * 1.05) {
+        fontSize = Math.max(minFontSize, fontSize * 0.9);
+        lines = computeLines(fontSize);
+      }
+
+      const lineHeight = fontSize * lineRatio;
+      ctx.font = `${fontWeight} ${fontSize}px "${fontFamily}", "Noto Sans Bengali", sans-serif`;
       lines.forEach((line, idx) => {
         ctx.fillText(line, anchorX, ly + idx * lineHeight, lw);
       });

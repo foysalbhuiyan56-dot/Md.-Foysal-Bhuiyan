@@ -1,7 +1,8 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { CheckSquare, Copy, Layers, Lock, Plus, Search, Sparkles, Square, Upload } from 'lucide-react';
 import { DesignTemplate, DeviceTargetType, StudioWing, UILanguage } from '../types/studio';
 import { TemplateLiveCard } from './TemplateLiveCard';
+import type { StudioDeepLinkTarget } from '../utils/studioSearchEngine';
 
 interface TemplateLibraryViewProps {
   language: UILanguage;
@@ -12,6 +13,8 @@ interface TemplateLibraryViewProps {
   canDuplicate?: boolean;
   canUpload?: boolean;
   isReadOnlyPreview?: boolean;
+  deepLink?: StudioDeepLinkTarget | null;
+  externalSearchQuery?: string;
   wingBarNode?: React.ReactNode;
   taskAiStripNode?: React.ReactNode;
   onBlockedAction?: (msg: string) => void;
@@ -36,6 +39,8 @@ export const TemplateLibraryView: React.FC<TemplateLibraryViewProps> = ({
   canDuplicate = false,
   canUpload = true,
   isReadOnlyPreview = false,
+  deepLink = null,
+  externalSearchQuery,
   wingBarNode,
   taskAiStripNode,
   onBlockedAction,
@@ -61,6 +66,31 @@ export const TemplateLibraryView: React.FC<TemplateLibraryViewProps> = ({
   const [onlyExclusive, setOnlyExclusive] = useState(false);
   const [pageSize, setPageSize] = useState(24);
   const [newName, setNewName] = useState('');
+
+  useEffect(() => {
+    if (!deepLink || deepLink.tab !== 'templates') return;
+    if (
+      deepLink.sector === 'website' ||
+      deepLink.sector === 'social' ||
+      deepLink.sector === 'branding' ||
+      deepLink.sector === 'product'
+    ) {
+      setWingFilter(deepLink.sector);
+    } else if (deepLink.templateId) {
+      setWingFilter('ALL');
+    }
+    if (deepLink.category) {
+      setCategoryFilter(deepLink.category);
+    }
+  }, [deepLink]);
+
+  useEffect(() => {
+    if (externalSearchQuery === undefined) return;
+    setSearch(externalSearchQuery);
+    if (externalSearchQuery.trim().length > 0 && !deepLink?.sector) {
+      setWingFilter('ALL');
+    }
+  }, [externalSearchQuery, deepLink?.sector]);
 
   const wingScoped = useMemo(
     () => (wingFilter === 'ALL' ? templates : templates.filter((t) => (t.wing || 'website') === wingFilter)),

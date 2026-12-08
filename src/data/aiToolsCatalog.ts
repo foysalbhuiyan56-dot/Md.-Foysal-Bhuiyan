@@ -1,25 +1,20 @@
 import type { NavigationTab } from '../types/studio';
+import {
+  EXPANDED_AI_CATEGORIES,
+  EXPANDED_DOMAIN_TOOLS,
+  defaultWingsForExpandedCategory,
+  type ExpandedAiCategoryId,
+  type ExpandedCategoryMeta,
+} from './domainToolsExpansion';
 
-export type AiToolCategoryId =
-  | 'cat-1-design'
-  | 'cat-2-social'
-  | 'cat-3-bulk-image'
-  | 'cat-4-reels-video'
-  | 'cat-5-content-hashtag'
-  | 'cat-6-watermark-remove'
-  | 'cat-7-watermark-add';
+export type AiToolCategoryId = ExpandedAiCategoryId;
 
-export interface AiToolCategoryMeta {
-  id: AiToolCategoryId;
-  order: number;
-  titleBn: string;
-  titleEn: string;
-  subtitleBn: string;
-}
+export type AiToolCategoryMeta = ExpandedCategoryMeta;
 
 export interface FreeAiToolEntry {
   id: string;
   name: string;
+  nameBn?: string;
   url: string;
   categories: AiToolCategoryId[];
   primaryCategory: AiToolCategoryId;
@@ -28,78 +23,17 @@ export interface FreeAiToolEntry {
   freePlanNoteEn: string;
   useCaseBn: string;
   useCaseEn: string;
+  promptTemplateBn?: string;
+  promptTemplateEn?: string;
   supportsAccountBind: boolean;
+  isBuiltInWorkbench?: boolean;
+  workbenchMode?: 'orchestrator' | 'roleplay' | 'thinking' | 'forecast' | 'report';
 }
 
-export const AI_TOOL_CATEGORIES: AiToolCategoryMeta[] = [
-  {
-    id: 'cat-1-design',
-    order: 1,
-    titleBn: '১. Image, Logo ও Product Package Design',
-    titleEn: '1. Image, Logo & Product Package Design',
-    subtitleBn: 'লোগো, প্রোডাক্ট প্যাকেজিং ও ব্র্যান্ড ভিজ্যুয়াল তৈরি',
-  },
-  {
-    id: 'cat-2-social',
-    order: 2,
-    titleBn: '২. Social Media & Communication',
-    titleEn: '2. Social Media & Communication',
-    subtitleBn: 'সোশ্যাল পোস্ট, কমিউনিকেশন ও ক্যাম্পেইন ডিজাইন',
-  },
-  {
-    id: 'cat-3-bulk-image',
-    order: 3,
-    titleBn: '৩. Bulk Image Design',
-    titleEn: '3. Bulk Image Design',
-    subtitleBn: 'একসাথে অনেক ইমেজ অটোমেশন ও ব্যাচ প্রসেসিং',
-  },
-  {
-    id: 'cat-4-reels-video',
-    order: 4,
-    titleBn: '৪. Bulk Reels & Bulk Video',
-    titleEn: '4. Bulk Reels & Bulk Video',
-    subtitleBn: 'শর্ট রিলস, প্রোডাক্ট ভিডিও ও সোশ্যাল ক্লিপ এডিটিং',
-  },
-  {
-    id: 'cat-5-content-hashtag',
-    order: 5,
-    titleBn: '৫. ৫০০ কাস্টমাইজড কন্টেন্ট ও হ্যাশট্যাগ জেনারেশন',
-    titleEn: '5. 500 Customized Content & Hashtag Generation',
-    subtitleBn: 'ক্যাপশন, প্রোডাক্ট ডেসক্রিপশন, রাইটিং ও হ্যাশট্যাগ সেট',
-  },
-  {
-    id: 'cat-6-watermark-remove',
-    order: 6,
-    titleBn: '৬. বাল্ক ওয়াটারমার্ক রিমুভ',
-    titleEn: '6. Bulk Watermark Remove',
-    subtitleBn: 'ছবি থেকে পুরনো লোগো বা ওয়াটারমার্ক ক্লিন করা',
-  },
-  {
-    id: 'cat-7-watermark-add',
-    order: 7,
-    titleBn: '৭. বাল্ক ওয়াটারমার্ক কাস্টমাইজ অ্যাড',
-    titleEn: '7. Bulk Watermark Custom Add',
-    subtitleBn: 'নিজের ব্র্যান্ড লোগো ও কাস্টম ওয়াটারমার্ক একসাথে বসানো',
-  },
-];
+export const AI_TOOL_CATEGORIES: AiToolCategoryMeta[] = EXPANDED_AI_CATEGORIES;
 
 function defaultWingsForCategory(cat: AiToolCategoryId): NavigationTab[] {
-  switch (cat) {
-    case 'cat-1-design':
-      return ['branding-studio', 'product-studio', 'website-studio', 'studio', 'brands'];
-    case 'cat-2-social':
-      return ['social-studio', 'website-studio', 'templates'];
-    case 'cat-3-bulk-image':
-      return ['bulk-generator', 'upload', 'presets', 'product-studio'];
-    case 'cat-4-reels-video':
-      return ['social-studio', 'bulk-generator', 'export'];
-    case 'cat-5-content-hashtag':
-      return ['social-studio', 'website-studio', 'product-studio', 'approvals'];
-    case 'cat-6-watermark-remove':
-      return ['upload', 'product-studio', 'backgrounds', 'qc'];
-    case 'cat-7-watermark-add':
-      return ['brands', 'export', 'bulk-generator', 'product-studio'];
-  }
+  return defaultWingsForExpandedCategory(cat);
 }
 
 const CORE_RAW_TOOLS: FreeAiToolEntry[] = [
@@ -850,13 +784,19 @@ const EXTRA_RAW_TOOLS: FreeAiToolEntry[] = COMPACT_200_PAYMENT_FREE_TOOLS.map(
 );
 
 function canonicalUrlKey(rawUrl: string): string {
+  const trimmed = rawUrl.trim();
+  if (trimmed.startsWith('#')) {
+    return trimmed.toLowerCase();
+  }
   try {
-    const parsed = new URL(rawUrl.trim());
+    const parsed = new URL(trimmed);
     const host = parsed.hostname.replace(/^www\./, '').toLowerCase();
     const pathname = parsed.pathname.replace(/\/+$/, '').toLowerCase();
-    return `${host}${pathname}`;
+    const search = parsed.search ? parsed.search.toLowerCase() : '';
+    const hash = parsed.hash ? parsed.hash.toLowerCase() : '';
+    return `${host}${pathname}${search}${hash}`;
   } catch {
-    return rawUrl.trim().toLowerCase();
+    return trimmed.toLowerCase();
   }
 }
 
@@ -876,6 +816,13 @@ export function deduplicateAiTools(list: FreeAiToolEntry[]): FreeAiToolEntry[] {
     seenUrls.add(normUrl);
     out.push({
       ...item,
+      nameBn: item.nameBn || item.name,
+      promptTemplateBn:
+        item.promptTemplateBn ||
+        `কাজ: {{TASK}} — ${item.nameBn || item.name} ব্যবহার করে ${item.useCaseBn}`,
+      promptTemplateEn:
+        item.promptTemplateEn ||
+        `Task: {{TASK}} — Using ${item.name}, ${item.useCaseEn}`,
       categories: Array.from(new Set(item.categories)),
       recommendedWings: Array.from(new Set(item.recommendedWings)),
     });
@@ -883,14 +830,28 @@ export function deduplicateAiTools(list: FreeAiToolEntry[]): FreeAiToolEntry[] {
   return out;
 }
 
+const EXPANDED_ENTRIES: FreeAiToolEntry[] = EXPANDED_DOMAIN_TOOLS.map((item) => ({
+  ...item,
+}));
+
 export const AI_TOOLS_CATALOG: FreeAiToolEntry[] = deduplicateAiTools([
   ...CORE_RAW_TOOLS,
   ...EXTRA_RAW_TOOLS,
+  ...EXPANDED_ENTRIES,
 ]);
 
 export function getAiToolsForTab(tab: NavigationTab, limit = 12): FreeAiToolEntry[] {
-  const matched = AI_TOOLS_CATALOG.filter((t) => t.recommendedWings.includes(tab));
-  if (matched.length >= limit) return matched.slice(0, limit);
+  const builtInMatched = AI_TOOLS_CATALOG.filter(
+    (t) => t.isBuiltInWorkbench && t.recommendedWings.includes(tab)
+  );
+  const directWing = AI_TOOLS_CATALOG.filter(
+    (t) => !t.isBuiltInWorkbench && t.recommendedWings.includes(tab) && !t.id.startsWith('playbook-')
+  );
+  const playbookWing = AI_TOOLS_CATALOG.filter(
+    (t) => t.recommendedWings.includes(tab) && t.id.startsWith('playbook-')
+  );
+  const prioritized = [...builtInMatched, ...directWing, ...playbookWing];
+  if (prioritized.length >= limit) return prioritized.slice(0, limit);
   const rest = AI_TOOLS_CATALOG.filter((t) => !t.recommendedWings.includes(tab));
-  return [...matched, ...rest].slice(0, limit);
+  return [...prioritized, ...rest].slice(0, limit);
 }

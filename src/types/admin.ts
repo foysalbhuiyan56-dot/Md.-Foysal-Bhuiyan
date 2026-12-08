@@ -79,6 +79,52 @@ export const ALL_CLICK_PERMISSION_KEYS: Array<{
   { key: 'action_connect_tools', label: 'Connect Optional Tools', group: 'actions' },
 ];
 
+export const PREAUTHORIZED_TEAM_EMAILS = [
+  'alluracart.foysalbhuiyan@gmail.com',
+  'alluracart.hasan@gmail.com',
+  'alluracart.kajoli@gmail.com',
+  'alluracart.kakoli@gmail.com',
+  'alluracart.ishan@gmail.com',
+  'alluracart.rabbi@gmail.com',
+] as const;
+
+export function isPreauthorizedTeamEmail(email?: string | null): boolean {
+  const clean = (email || '').trim().toLowerCase();
+  if (!clean) return false;
+  return PREAUTHORIZED_TEAM_EMAILS.includes(clean as (typeof PREAUTHORIZED_TEAM_EMAILS)[number]);
+}
+
+export function buildTeamWorkerClickPermissions(): Record<ClickPermissionKey, boolean> {
+  return {
+    tab_overview: true,
+    tab_upload: true,
+    tab_studio: true,
+    tab_wing_website: true,
+    tab_wing_social: true,
+    tab_wing_branding: true,
+    tab_wing_product: true,
+    tab_templates: true,
+    tab_backgrounds: true,
+    tab_brands: true,
+    tab_processing: true,
+    tab_bulk: true,
+    tab_qc: true,
+    tab_approval: true,
+    tab_export: true,
+    tab_projects: true,
+    tab_history: true,
+    tab_activity: false,
+    tab_settings: false,
+    action_upload: true,
+    action_edit_design: true,
+    action_duplicate_project_tpl: true,
+    action_delete_project: false,
+    action_download: true,
+    action_connect_tools: true,
+    action_copy_code_share: false,
+  };
+}
+
 export function buildDefaultClickPermissions(
   role: EmployeeRole,
   isSuperAdmin = false
@@ -443,3 +489,22 @@ export interface DownloadRelayRecord {
   relayNote: string;
   hasStoredFile: boolean;
 }
+
+export interface AppVersionReleaseRecord {
+  id: string;
+  versionTag: string;
+  releaseTitle: string;
+  dateStr: string;
+  dayOfWeek: string;
+  timeStr: string;
+  timestamp: number;
+  adminLink: string;
+  userLink: string;
+  sharedAdminLink: string;
+  sharedUserLink: string;
+  wingCount: number;
+  notes: string;
+  isCurrent: boolean;
+  notifiedEmail: string;
+}
+

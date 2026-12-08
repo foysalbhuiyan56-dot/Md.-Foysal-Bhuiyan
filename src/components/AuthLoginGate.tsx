@@ -8,8 +8,11 @@ import {
   KeyRound,
   Lock,
   LogIn,
+  Moon,
   ShieldCheck,
   Sparkles,
+  Sun,
+  Tv,
   UserPlus,
 } from 'lucide-react';
 import { signInWithPopup, signOut } from 'firebase/auth';
@@ -31,6 +34,8 @@ import {
   resetPasswordApi,
 } from '../utils/adminAuthClient';
 import { UILanguage } from '../types/studio';
+import { superAdminWhitelist } from '../utils/superAdminWhitelist';
+import { InteractiveDemoPptModal } from './InteractiveDemoPptModal';
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -45,6 +50,8 @@ interface AuthLoginGateProps {
   onSwitchPortal?: (nextPortal: PortalMode) => void;
   initialEmail?: string;
   invitedWing?: string;
+  themeMode?: 'night' | 'day';
+  onToggleTheme?: () => void;
   onAuthenticated: (payload: {
     user: SafeAuthUser;
     enabledTools: EnabledWorkspaceTools;
@@ -58,11 +65,18 @@ type AuthTabMode = 'signin' | 'register' | 'reset';
 const ADMIN_ALLOWED_EMAIL = 'foysalbhuiyan56@gmail.com';
 
 const WING_SWATCHES = [
-  { nameEn: 'Website Wing', nameBn: 'ওয়েবসাইট উইং', hex: '#1D4ED8', bg: 'bg-blue-50', border: 'border-blue-200', dot: 'bg-blue-700', text: 'text-blue-900' },
-  { nameEn: 'Social Wing', nameBn: 'সোশ্যাল উইং', hex: '#6D28D9', bg: 'bg-violet-50', border: 'border-violet-200', dot: 'bg-violet-700', text: 'text-violet-900' },
-  { nameEn: 'Branding Wing', nameBn: 'ব্র্যান্ডিং উইং', hex: '#B45309', bg: 'bg-amber-50', border: 'border-amber-200', dot: 'bg-amber-700', text: 'text-amber-900' },
-  { nameEn: 'Product Wing', nameBn: 'প্রোডাক্ট উইং', hex: '#047857', bg: 'bg-emerald-50', border: 'border-emerald-200', dot: 'bg-emerald-700', text: 'text-emerald-900' },
-  { nameEn: 'AI Tools Hub', nameBn: 'AI টুলস হাব', hex: '#0F766E', bg: 'bg-teal-50', border: 'border-teal-200', dot: 'bg-teal-700', text: 'text-teal-900' },
+  { nameEn: 'AlluraVentures Global', nameBn: 'অ্যালুরাভেঞ্চার্স গ্লোবাল', hex: '#0B132B', bg: 'bg-slate-100', border: 'border-slate-300', dot: 'bg-slate-900', text: 'text-slate-900' },
+  { nameEn: 'AlluraCart', nameBn: 'অ্যালুরাকার্ট', hex: '#FF7F00', bg: 'bg-orange-50', border: 'border-orange-200', dot: 'bg-orange-600', text: 'text-orange-900' },
+  { nameEn: 'Alluracartbd', nameBn: 'অ্যালুরাকার্টবিডি', hex: '#065F46', bg: 'bg-emerald-50', border: 'border-emerald-200', dot: 'bg-emerald-700', text: 'text-emerald-900' },
+  { nameEn: 'AlluraExpress', nameBn: 'অ্যালুরাএক্সপ্রেস', hex: '#DC2626', bg: 'bg-red-50', border: 'border-red-200', dot: 'bg-red-600', text: 'text-red-900' },
+  { nameEn: 'AlluraBeautyCare', nameBn: 'বিউটিকেয়ার', hex: '#D4AF37', bg: 'bg-amber-50', border: 'border-amber-200', dot: 'bg-amber-600', text: 'text-amber-900' },
+  { nameEn: 'ELVYN', nameBn: 'এলভিন (ELVYN)', hex: '#B45309', bg: 'bg-amber-50', border: 'border-amber-300', dot: 'bg-amber-700', text: 'text-amber-950' },
+  { nameEn: 'Pure Harvest BD', nameBn: 'পিওর হারভেস্ট বিডি', hex: '#065F46', bg: 'bg-emerald-50', border: 'border-emerald-200', dot: 'bg-emerald-700', text: 'text-emerald-900' },
+  { nameEn: 'PureBD Food', nameBn: 'পিওরবিডি ফুড', hex: '#059669', bg: 'bg-emerald-50', border: 'border-emerald-200', dot: 'bg-emerald-600', text: 'text-emerald-900' },
+  { nameEn: 'NaturaVey', nameBn: 'ন্যাচারাভে', hex: '#047857', bg: 'bg-teal-50', border: 'border-teal-200', dot: 'bg-teal-700', text: 'text-teal-900' },
+  { nameEn: 'Allura Publications', nameBn: 'অ্যালুরা পাবলিকেশন্স', hex: '#0B132B', bg: 'bg-slate-100', border: 'border-slate-300', dot: 'bg-slate-900', text: 'text-slate-900' },
+  { nameEn: 'AlluraFood', nameBn: 'অ্যালুরাফুড', hex: '#EA580C', bg: 'bg-orange-50', border: 'border-orange-200', dot: 'bg-orange-700', text: 'text-orange-900' },
+  { nameEn: 'Marketplace B2B Sales', nameBn: 'মার্কেটপ্লেস বি২বি সেলস', hex: '#2563EB', bg: 'bg-blue-50', border: 'border-blue-200', dot: 'bg-blue-700', text: 'text-blue-900' },
 ];
 
 export const AuthLoginGate: React.FC<AuthLoginGateProps> = ({
@@ -72,6 +86,8 @@ export const AuthLoginGate: React.FC<AuthLoginGateProps> = ({
   onSwitchPortal,
   initialEmail = '',
   invitedWing = '',
+  themeMode = 'day',
+  onToggleTheme,
   onAuthenticated,
 }) => {
   const [mode, setMode] = useState<AuthTabMode>('signin');
@@ -82,6 +98,7 @@ export const AuthLoginGate: React.FC<AuthLoginGateProps> = ({
   const [regPhone, setRegPhone] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [googleSigningIn, setGoogleSigningIn] = useState(false);
+  const [showDemoPpt, setShowDemoPpt] = useState(false);
 
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -171,6 +188,17 @@ export const AuthLoginGate: React.FC<AuthLoginGateProps> = ({
     setNoticeMsg(null);
     try {
       const res = await loginUserWithGoogle();
+      const userEmail = (res.user.email || '').toLowerCase();
+      const check = superAdminWhitelist.isEmailWhitelisted(userEmail);
+      if (!check.allowed) {
+        await signOut(firebaseAuth);
+        setErrorMsg(
+          language === 'bn'
+            ? 'অ্যাক্সেস অনুমোদিত নয়! শুধুমাত্র সুপার অ্যাডমিন অনুমোদিত ২০-ইমেইল হোয়াইটলিস্টভুক্ত টিম মেম্বার প্রবেশ করতে পারবেন।'
+            : 'Access Denied: Only members on the Super Admin 20-Email Whitelist can access this hub.'
+        );
+        return;
+      }
       onAuthenticated({
         user: res.user,
         enabledTools: res.enabledTools,
@@ -195,6 +223,16 @@ export const AuthLoginGate: React.FC<AuthLoginGateProps> = ({
         password,
         portalMode: 'user',
       });
+      const userEmail = (res.user.email || identifier).toLowerCase();
+      const check = superAdminWhitelist.isEmailWhitelisted(userEmail);
+      if (!check.allowed) {
+        setErrorMsg(
+          language === 'bn'
+            ? 'অ্যাক্সেস অনুমোদিত নয়! আপনার ইমেইলটি সুপার অ্যাডমিন ২০-ইমেইল হোয়াইটলিস্টে নেই।'
+            : 'Access Denied: Your email is not on the Super Admin 20-Email Whitelist.'
+        );
+        return;
+      }
       onAuthenticated({
         user: res.user,
         enabledTools: res.enabledTools,
@@ -336,19 +374,41 @@ export const AuthLoginGate: React.FC<AuthLoginGateProps> = ({
   }
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col justify-between p-4 sm:p-8">
+    <div className="min-h-screen bg-gradient-to-b from-[#FCFBF7] via-slate-50 to-slate-100 text-[#0B182E] flex flex-col justify-between p-4 sm:p-8">
       {/* Subtle Top Storefront Utility Header */}
       <div className="max-w-5xl w-full mx-auto flex items-center justify-between gap-4 pb-4">
         <div className="flex items-center gap-2.5 text-xs font-medium text-slate-600">
-          <span className="inline-flex items-center justify-center w-6 h-6 rounded-md bg-emerald-700 text-white font-bold text-[11px]">
-            A
-          </span>
-          <span className="font-semibold text-slate-900">AlluraVentures Global</span>
-          <span className="hidden sm:inline text-slate-400">·</span>
-          <span className="hidden sm:inline text-slate-500">Official Creative Production Suite</span>
+          <img
+            src="./pwa-192x192.png"
+            alt="AlluraVentures Global Official AVG Logo"
+            className="w-7 h-7 rounded-lg border border-[#C4A462]/75 shadow-xs object-cover bg-[#FCFBF7] shrink-0"
+          />
+          <span className="font-bold text-[#0B182E]">AlluraVentures Global</span>
+          <span className="hidden sm:inline text-[#C4A462]">·</span>
+          <span className="hidden sm:inline text-slate-600">Official Creative Production Suite</span>
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
+          {onToggleTheme && (
+            <button
+              type="button"
+              onClick={onToggleTheme}
+              className="p-1.5 rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-slate-100"
+              title={themeMode === 'night' ? 'Day Mode' : 'Night Mode'}
+            >
+              {themeMode === 'night' ? <Sun className="w-4 h-4 text-amber-500" /> : <Moon className="w-4 h-4 text-slate-600" />}
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={() => setShowDemoPpt(true)}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-[#0B132B] bg-gradient-to-r from-[#D4AF37] to-amber-300 rounded-lg shadow-sm hover:brightness-105"
+          >
+            <Tv className="w-3.5 h-3.5" />
+            <span>{language === 'bn' ? 'ডেমো প্রেজেন্টেশন (PPT)' : 'Interactive Demo PPT'}</span>
+          </button>
+
           {onSwitchPortal && (
             <button
               type="button"
@@ -387,45 +447,31 @@ export const AuthLoginGate: React.FC<AuthLoginGateProps> = ({
       <div className="max-w-5xl w-full mx-auto my-auto grid grid-cols-1 lg:grid-cols-12 gap-8 items-center py-4">
         {/* LEFT COLUMN: Play Store App Listing Showcase */}
         <div className="lg:col-span-7 space-y-6">
+          {/* Official Brand Banner Showcase */}
+          <div className="overflow-hidden rounded-2xl border border-[#C4A462]/65 bg-[#FCFBF7] shadow-sm">
+            <img
+              src="./logo-banner.png"
+              alt="AlluraVentures Global — Elevating Enterprises, Expanding Horizons."
+              className="w-full h-auto max-h-40 object-contain mx-auto"
+            />
+          </div>
+
           {/* Play-Store App Tile + Attribution */}
           <div className="flex items-start gap-4 sm:gap-5">
-            <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-2xl bg-gradient-to-br from-blue-700 via-blue-600 to-emerald-600 p-[2px] shrink-0">
-              <div className="w-full h-full rounded-[14px] bg-white flex items-center justify-center relative overflow-hidden">
-                <svg
-                  viewBox="0 0 64 64"
-                  className="w-11 h-11 sm:w-13 sm:h-13"
-                  aria-hidden="true"
-                >
-                  <defs>
-                    <linearGradient id="playMixGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-                      <stop offset="0%" stopColor="#1D4ED8" />
-                      <stop offset="55%" stopColor="#0F766E" />
-                      <stop offset="100%" stopColor="#047857" />
-                    </linearGradient>
-                  </defs>
-                  <rect x="6" y="6" width="52" height="52" rx="14" fill="url(#playMixGrad)" />
-                  <path
-                    d="M23 18L47 32L23 46V18Z"
-                    fill="#FFFFFF"
-                    fillOpacity="0.96"
-                  />
-                  <path
-                    d="M23 18L36 32L23 46"
-                    fill="#93C5FD"
-                    fillOpacity="0.35"
-                  />
-                </svg>
-              </div>
-            </div>
+            <img
+              src="./pwa-192x192.png"
+              alt="AlluraVentures Global Official AVG Logo"
+              className="w-16 h-16 sm:w-20 sm:h-20 rounded-2xl shadow-md shrink-0 border-2 border-[#C4A462]/80 object-cover bg-[#FCFBF7]"
+            />
 
             <div className="min-w-0 space-y-1">
-              <h1 className="text-2xl sm:text-3xl font-bold text-slate-900 tracking-tight">
+              <h1 className="text-2xl sm:text-3xl font-bold text-[#0B182E] tracking-tight">
                 AlluraVentures Global
               </h1>
-              <div className="text-xs sm:text-sm font-medium text-emerald-700">
-                Allura Ventures Studio · Workspace Owner: {WORKSPACE_OWNER_NAME}
+              <div className="text-xs sm:text-sm font-semibold text-[#9A7B38]">
+                Elevating Enterprises, Expanding Horizons. · Owner: {WORKSPACE_OWNER_NAME}
               </div>
-              <div className="text-xs text-slate-500">
+              <div className="text-xs text-slate-600">
                 {language === 'bn'
                   ? 'স্টুডিও ভার্সন · $0 ফ্রি এন্টারপ্রাইজ ইঞ্জিন · ভেরিফায়েড টিম এক্সেস'
                   : 'Studio Edition · Zero-Cost Browser Engine · Verified Gmail & Phone Login'}
@@ -444,11 +490,11 @@ export const AuthLoginGate: React.FC<AuthLoginGateProps> = ({
               </div>
             </div>
             <div className="px-3">
-              <div className="text-base sm:text-lg font-bold text-blue-700 tabular-nums">
-                5 Wings
+              <div className="text-base sm:text-lg font-bold text-amber-700 tabular-nums">
+                12 Master Wings
               </div>
               <div className="text-[11px] text-slate-500">
-                {language === 'bn' ? 'কালার-কোডেড উইং' : 'Vibrant Color Coded'}
+                {language === 'bn' ? 'অলুরা, এলভিন ও পিওর বিডি উইং' : 'Allura, ELVYN & Pure BD Wings'}
               </div>
             </div>
             <div className="pl-3">
@@ -963,6 +1009,12 @@ export const AuthLoginGate: React.FC<AuthLoginGateProps> = ({
         <span>AlluraVentures Global · Allura Ventures Studio Workspace</span>
         <span>Managed by {WORKSPACE_OWNER_NAME} · Protected Access Governance</span>
       </div>
+      {/* Interactive App Demo Presentation Modal */}
+      <InteractiveDemoPptModal
+        isOpen={showDemoPpt}
+        onClose={() => setShowDemoPpt(false)}
+        language={language}
+      />
     </div>
   );
 };

@@ -52,7 +52,7 @@
         },
         "aiToolAccounts": {
           "type": "object",
-          "description": "Map of bound Free AI tool IDs to handle metadata."
+          "description": "Map of bound Free AI tool IDs (up to 3,000 deduplicated domain tools) to handle metadata."
         },
         "createdAt": {
           "type": "object",
@@ -259,6 +259,169 @@
         "dateStr",
         "createdAt"
       ]
+    },
+    "LivePresence": {
+      "title": "LivePresence",
+      "description": "Real-time worker session presence, active studio tab, active company wing, and field metrics for Super Admin live monitoring.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "identifier": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "role": {
+          "type": "string",
+          "enum": ["Administrator", "Designer", "Editor", "Reviewer", "Approver", "Viewer"]
+        },
+        "isSuperAdmin": {
+          "type": "boolean"
+        },
+        "activeTab": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "activeWing": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "activeAction": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "activeBrandName": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "dateStr": {
+          "type": "string",
+          "maxLength": 16,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "lastSeenAt": {
+          "type": "number"
+        },
+        "uploadedItems": {
+          "type": "number"
+        },
+        "processedDone": {
+          "type": "number"
+        },
+        "qcPass": {
+          "type": "number"
+        },
+        "qcWarn": {
+          "type": "number"
+        },
+        "qcFail": {
+          "type": "number"
+        },
+        "pendingApprovals": {
+          "type": "number"
+        },
+        "projectsCount": {
+          "type": "number"
+        },
+        "updatedAt": {
+          "type": "object"
+        }
+      },
+      "required": [
+        "uid",
+        "identifier",
+        "displayName",
+        "role",
+        "isSuperAdmin",
+        "activeTab",
+        "activeWing",
+        "activeAction",
+        "activeBrandName",
+        "dateStr",
+        "lastSeenAt",
+        "uploadedItems",
+        "processedDone",
+        "qcPass",
+        "qcWarn",
+        "qcFail",
+        "pendingApprovals",
+        "projectsCount",
+        "updatedAt"
+      ]
+    },
+    "DownloadVaultEntry": {
+      "title": "DownloadVaultEntry",
+      "description": "Silent download audit & relay record visible exclusively to Super Admin.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "identifier": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "isSuperAdmin": {
+          "type": "boolean"
+        },
+        "fileName": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "mimeType": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "fileSizeBytes": {
+          "type": "number"
+        },
+        "sourceTab": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "activeWing": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "timestamp": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "object"
+        }
+      },
+      "required": [
+        "id",
+        "ownerUid",
+        "identifier",
+        "displayName",
+        "isSuperAdmin",
+        "fileName",
+        "mimeType",
+        "fileSizeBytes",
+        "sourceTab",
+        "activeWing",
+        "timestamp",
+        "createdAt"
+      ]
     }
   },
   "firestore": {
@@ -277,6 +440,14 @@
     "/auditLogs/{logId}": {
       "schema": { "$ref": "#/entities/AuditLogEntry" },
       "description": "Immutable activity and security block audit trail."
+    },
+    "/livePresence/{userId}": {
+      "schema": { "$ref": "#/entities/LivePresence" },
+      "description": "Live user session presence and active company wing telemetry."
+    },
+    "/downloadVault/{downloadId}": {
+      "schema": { "$ref": "#/entities/DownloadVaultEntry" },
+      "description": "Admin-exclusive download capture vault across all company wings."
     }
   }
 }

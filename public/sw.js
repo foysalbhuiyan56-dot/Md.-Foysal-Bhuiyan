@@ -1,6 +1,15 @@
 // Allura Ventures Creative Studio – Zero-Dependency Offline Shell Service Worker (MIT / ৳0)
-const CACHE_NAME = 'allura-studio-bulk2000-v3';
-const APP_SHELL_URLS = ['./icon.svg', './pwa-192x192.png', './pwa-512x512.png', './apple-touch-icon.png'];
+const CACHE_NAME = 'allura-studio-bulk2000-v4';
+const APP_SHELL_URLS = [
+  './icon.svg',
+  './favicon.ico',
+  './pwa-192x192.png',
+  './pwa-512x512.png',
+  './pwa-maskable-512x512.png',
+  './apple-touch-icon.png',
+  './logo-banner.png',
+  './logo-mark-transparent.png',
+];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(

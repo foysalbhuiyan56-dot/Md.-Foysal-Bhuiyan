@@ -26,8 +26,13 @@ export const NAV_LABELS: Record<string, NavItemCopy> = {
   activity: { en: 'Employee Activity', bn: 'কর্মী অ্যাক্টিভিটি লগ' },
   settings: { en: 'Settings & Permissions', bn: 'সেটিংস ও পারমিশন' },
   'admin-control': { en: 'Admin Control Tower', bn: 'অ্যাডমিন কন্ট্রোল টাওয়ার' },
-  'ai-tools': { en: 'Ai Tools (Free) Hub', bn: 'ফ্রি AI টুলস হাব (৩৫টি)' },
+  'ai-tools': { en: 'Ai Tools (2,000+ Free Hub)', bn: 'ফ্রি ২,০০০+ টুলস ও মাস্টার হাব' },
+  'google-images': { en: 'Google Image Search Gallery', bn: 'গুগল ইমেজ সার্চ গ্যালারি' },
   'access-studio': { en: 'Gmail & Phone Access Filter', bn: 'Gmail ও ফোন এক্সেস ফিল্টার' },
+  'master-automation': { en: 'Master Wings Automation (12 Wings)', bn: '১২টি মাস্টার উইং অটোমেশন' },
+  'whitelist-admin': { en: 'Super Admin 20-Email Whitelist', bn: 'সুপার অ্যাডমিন ২০-ইমেইল হোয়াইটলিস্ট' },
+  'order-tracker': { en: 'Order & Customer Auto-Reply', bn: 'অর্ডার ট্র্যাকার ও অটো-রিপ্লাই' },
+  'gmail-controller': { en: 'Gmail Controller & Bulk Wing', bn: 'জি-মেইল কন্ট্রোলার ও বাল্ক উইং' },
 };
 
 export const UI_COPY = {

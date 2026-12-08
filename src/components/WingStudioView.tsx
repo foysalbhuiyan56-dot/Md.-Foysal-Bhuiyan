@@ -27,6 +27,7 @@ import {
 } from '../data/presets';
 import {
   BackgroundPreset,
+  BrandProfile,
   DesignTemplate,
   ProcessingConfig,
   StudioImageItem,
@@ -34,13 +35,17 @@ import {
   UILanguage,
 } from '../types/studio';
 import { TemplateLiveCard } from './TemplateLiveCard';
+import { FbPostStandardBuilder } from './FbPostStandardBuilder';
+import type { StudioDeepLinkTarget } from '../utils/studioSearchEngine';
 
 interface WingStudioViewProps {
   wing: StudioWing;
   language: UILanguage;
+  activeBrand?: BrandProfile;
   items: StudioImageItem[];
   canUpload: boolean;
   canDuplicate?: boolean;
+  canExport?: boolean;
   isReadOnlyPreview?: boolean;
   isUploading: boolean;
   uploadProgress: { done: number; total: number } | null;
@@ -49,11 +54,16 @@ interface WingStudioViewProps {
   selectedTemplateIds: string[];
   favoriteTemplateIds: string[];
   config: ProcessingConfig;
+  deepLink?: StudioDeepLinkTarget | null;
+  externalSearchQuery?: string;
+  pendingFbImageHandoff?: { imageUrl: string; title: string; nonce: number } | null;
+  onConsumeFbImageHandoff?: () => void;
   wingBarNode?: React.ReactNode;
   taskAiStripNode?: React.ReactNode;
   onBlockedAction?: (msg: string) => void;
   onUpdateConfig: (patch: Partial<ProcessingConfig>) => void;
   onFilesAdded: (files: FileList | File[]) => void;
+  onAddGeneratedFilesToBatch?: (files: File[]) => void;
   onOpenUploadManager: () => void;
   onToggleSelectTemplate: (id: string) => void;
   onToggleFavoriteTemplate: (id: string) => void;
@@ -110,9 +120,11 @@ const WING_META: Record<
 export const WingStudioView: React.FC<WingStudioViewProps> = ({
   wing,
   language,
+  activeBrand,
   items,
   canUpload,
   canDuplicate = false,
+  canExport = true,
   isReadOnlyPreview = false,
   isUploading,
   uploadProgress,
@@ -121,11 +133,16 @@ export const WingStudioView: React.FC<WingStudioViewProps> = ({
   selectedTemplateIds,
   favoriteTemplateIds,
   config,
+  deepLink = null,
+  externalSearchQuery = '',
+  pendingFbImageHandoff = null,
+  onConsumeFbImageHandoff,
   wingBarNode,
   taskAiStripNode,
   onBlockedAction,
   onUpdateConfig,
   onFilesAdded,
+  onAddGeneratedFilesToBatch,
   onOpenUploadManager,
   onToggleSelectTemplate,
   onToggleFavoriteTemplate,
@@ -177,8 +194,47 @@ export const WingStudioView: React.FC<WingStudioViewProps> = ({
     [meta.cats, customCategories]
   );
 
+  const [socialSubMode, setSocialSubMode] = useState<'fb-builder' | 'categories'>(() =>
+    deepLink?.category && deepLink.category !== 'Facebook Post' && deepLink?.sector !== 'fb-post-builder'
+      ? 'categories'
+      : 'fb-builder'
+  );
+
   // Sync active category if wing switches
   const resolvedCategory = allCategories.includes(activeCategory) ? activeCategory : allCategories[0];
+
+  useEffect(() => {
+    if (!deepLink) return;
+    if (wing === 'social' && deepLink.tab === 'social-studio') {
+      if (deepLink.sector === 'fb-post-builder' || deepLink.category === 'Facebook Post') {
+        setSocialSubMode('fb-builder');
+      } else if (deepLink.category) {
+        setSocialSubMode('categories');
+      }
+    }
+    if (deepLink.category && allCategories.includes(deepLink.category)) {
+      setActiveCategory(deepLink.category);
+    }
+  }, [deepLink, allCategories, wing]);
+
+  useEffect(() => {
+    if (wing === 'social' && pendingFbImageHandoff?.imageUrl) {
+      setSocialSubMode('fb-builder');
+    }
+  }, [wing, pendingFbImageHandoff?.nonce]);
+
+  useEffect(() => {
+    if (wing === 'social' && externalSearchQuery.trim().length > 0) {
+      setSocialSubMode('categories');
+    }
+  }, [wing, externalSearchQuery]);
+
+  const visibleCategories = useMemo(() => {
+    const q = externalSearchQuery.trim().toLowerCase();
+    if (!q) return allCategories;
+    const matched = allCategories.filter((cat) => cat.toLowerCase().includes(q));
+    return matched.length > 0 ? matched : allCategories;
+  }, [allCategories, externalSearchQuery]);
 
   const recommendation = useMemo(
     () => getRecommendationForCategory(resolvedCategory, wing),
@@ -186,12 +242,28 @@ export const WingStudioView: React.FC<WingStudioViewProps> = ({
   );
 
   const wingTemplates = useMemo(() => {
-    const exact = templates.filter(
-      (tpl) => tpl.category === resolvedCategory || (tpl.wing === wing && customCategories.includes(resolvedCategory))
-    );
-    const scoped = exact.length > 0 ? exact : templates.filter((tpl) => tpl.wing === wing);
+    const q = externalSearchQuery.trim().toLowerCase();
+    const basePool = q
+      ? templates.filter((tpl) => (tpl.wing || 'website') === wing)
+      : (() => {
+          const exact = templates.filter(
+            (tpl) =>
+              tpl.category === resolvedCategory ||
+              (tpl.wing === wing && customCategories.includes(resolvedCategory))
+          );
+          return exact.length > 0 ? exact : templates.filter((tpl) => tpl.wing === wing);
+        })();
+    const scoped = q
+      ? basePool.filter(
+          (tpl) =>
+            tpl.name.toLowerCase().includes(q) ||
+            tpl.category.toLowerCase().includes(q) ||
+            (tpl.styleTag || '').toLowerCase().includes(q) ||
+            (tpl.colorFamily || '').toLowerCase().includes(q)
+        )
+      : basePool;
     return onlyExclusive ? scoped.filter((tpl) => tpl.isExclusive) : scoped;
-  }, [templates, resolvedCategory, wing, customCategories, onlyExclusive]);
+  }, [templates, resolvedCategory, wing, customCategories, onlyExclusive, externalSearchQuery]);
 
   const ratioDisplay = useMemo(() => {
     const w = Math.max(1, customW);
@@ -271,6 +343,46 @@ export const WingStudioView: React.FC<WingStudioViewProps> = ({
       {wingBarNode}
       {taskAiStripNode}
 
+      {wing === 'social' && (
+        <div className="bg-white border border-slate-200 rounded-xl p-2 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setSocialSubMode('fb-builder')}
+              className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg transition-colors ${
+                socialSubMode === 'fb-builder'
+                  ? 'bg-gradient-to-r from-amber-600 via-orange-600 to-emerald-600 text-white'
+                  : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+              }`}
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              {language === 'bn'
+                ? '১-ক্লিক FB পোস্ট স্ট্যান্ডার্ড স্টুডিও (1:1 · 4:5 · 1200×630 · 9:16)'
+                : '1-Click FB Post Standard Studio (4 Sizes)'}
+            </button>
+            <button
+              type="button"
+              onClick={() => setSocialSubMode('categories')}
+              className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg transition-colors ${
+                socialSubMode === 'categories'
+                  ? 'bg-slate-900 text-white'
+                  : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+              }`}
+            >
+              <Layers className="w-3.5 h-3.5" />
+              {language === 'bn'
+                ? 'সব সোশ্যাল ক্যাটাগরি ও ১২০টি টেমপ্লেট'
+                : 'All 12 Social Categories & 120 Templates'}
+            </button>
+          </div>
+          <span className="text-[11px] text-slate-500 px-2">
+            {language === 'bn'
+              ? 'আসল ছবি + নির্ভুল বাংলা/ইংরেজি অটো লেআউট'
+              : 'Real Product Photo + Precision Bangla/EN Layout'}
+          </span>
+        </div>
+      )}
+
       {notice && (
         <div className="bg-emerald-50 border border-emerald-200 text-emerald-900 rounded-lg px-4 py-2.5 text-xs flex items-center justify-between">
           <span>{notice}</span>
@@ -280,6 +392,23 @@ export const WingStudioView: React.FC<WingStudioViewProps> = ({
         </div>
       )}
 
+      {wing === 'social' && socialSubMode === 'fb-builder' && activeBrand && (
+        <FbPostStandardBuilder
+          language={language}
+          brand={activeBrand}
+          items={items}
+          canExport={canExport}
+          isReadOnlyPreview={isReadOnlyPreview}
+          pendingImageHandoff={pendingFbImageHandoff}
+          onConsumeImageHandoff={onConsumeFbImageHandoff}
+          onBlockedAction={onBlockedAction}
+          onAddGeneratedFilesToBatch={onAddGeneratedFilesToBatch}
+          onNotify={(msg) => setNotice(msg)}
+        />
+      )}
+
+      {(wing !== 'social' || socialSubMode === 'categories') && (
+      <>
       {/* Direct Inline Bulk Product File Input & Quick SKU Queue */}
       <div
         onDragOver={(e) => {
@@ -470,7 +599,7 @@ export const WingStudioView: React.FC<WingStudioViewProps> = ({
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-2.5">
-          {allCategories.map((cat) => {
+          {visibleCategories.map((cat) => {
             const checked = selectedCategories[cat] !== undefined;
             const isActive = resolvedCategory === cat;
             return (
@@ -834,6 +963,8 @@ export const WingStudioView: React.FC<WingStudioViewProps> = ({
           </div>
         )}
       </div>
+      </>
+      )}
     </div>
   );
 };

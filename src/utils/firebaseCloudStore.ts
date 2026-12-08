@@ -1,4 +1,4 @@
-import { User, signInWithPopup, signOut } from 'firebase/auth';
+import { User, getRedirectResult, signInWithPopup, signInWithRedirect, signOut } from 'firebase/auth';
 import {
   Timestamp,
   collection,
@@ -25,13 +25,18 @@ import {
   AiToolAccountBinding,
   BANGLA_WORKFLOW_MESSAGES,
   ClickPermissionKey,
+  DownloadRelayRecord,
   EnabledWorkspaceTools,
+  LiveFieldMetrics,
+  LivePresenceEntry,
   PortalMode,
   SafeAuthUser,
   ServerClickAuditEntry,
   WORKSPACE_OWNER_NAME,
   WingAccessRequest,
   buildDefaultClickPermissions,
+  buildTeamWorkerClickPermissions,
+  isPreauthorizedTeamEmail,
 } from '../types/admin';
 import { EmployeeRole } from '../types/studio';
 
@@ -57,7 +62,7 @@ export const DEFAULT_CUSTOM_FILTERS: AdminCustomFilter[] = [
     id: 'flt-ai-tools-free',
     label: 'Ai Tools (Free)',
     wing: 'ai-tools',
-    category: '233+ Free AI Tools',
+    category: '2,000+ Free Domain & AI Tools',
     enabled: true,
   },
   {
@@ -136,6 +141,7 @@ export async function ensureFirestoreUserProfile(
   const uid = fbUser.uid;
   const email = (fbUser.email || '').trim().toLowerCase();
   const isSuper = Boolean(fbUser.emailVerified && email === SUPER_ADMIN_EMAIL_LOWER);
+  const isTeamMember = Boolean(!isSuper && fbUser.emailVerified && isPreauthorizedTeamEmail(email));
   const userPath = `users/${uid}`;
   const userRef = doc(firestoreDb, 'users', uid);
 
@@ -146,13 +152,34 @@ export async function ensureFirestoreUserProfile(
     if (snap.exists()) {
       const data = snap.data() as Record<string, unknown>;
       safeUser = docDataToSafeUser(uid, data);
-      await updateDoc(userRef, {
-        lastLoginAt: Date.now(),
-        updatedAt: serverTimestamp(),
-      });
+      if (isTeamMember && safeUser.status !== 'revoked' && safeUser.role === 'Viewer') {
+        const teamPerms = buildTeamWorkerClickPermissions();
+        await updateDoc(userRef, {
+          role: 'Editor',
+          status: 'active',
+          clickPermissions: teamPerms,
+          lastLoginAt: Date.now(),
+          updatedAt: serverTimestamp(),
+        });
+        safeUser = {
+          ...safeUser,
+          role: 'Editor',
+          status: 'active',
+          clickPermissions: teamPerms,
+        };
+      } else {
+        await updateDoc(userRef, {
+          lastLoginAt: Date.now(),
+          updatedAt: serverTimestamp(),
+        });
+      }
     } else {
-      const role: EmployeeRole = isSuper ? 'Administrator' : 'Viewer';
-      const clickPermissions = buildDefaultClickPermissions(role, isSuper);
+      const role: EmployeeRole = isSuper ? 'Administrator' : isTeamMember ? 'Editor' : 'Viewer';
+      const clickPermissions = isSuper
+        ? buildDefaultClickPermissions('Administrator', true)
+        : isTeamMember
+        ? buildTeamWorkerClickPermissions()
+        : buildDefaultClickPermissions('Viewer', false);
       const displayName = (fbUser.displayName || email.split('@')[0] || 'Team Member').slice(0, 120);
       const nowMs = Date.now();
       await setDoc(userRef, {
@@ -221,7 +248,20 @@ export async function signInGoogleWithFirestore(portalMode: PortalMode): Promise
   customFilters: AdminCustomFilter[];
 }> {
   googleAuthProvider.setCustomParameters({ prompt: 'select_account' });
-  const cred = await signInWithPopup(firebaseAuth, googleAuthProvider);
+  let cred;
+  try {
+    cred = await signInWithPopup(firebaseAuth, googleAuthProvider);
+  } catch (err) {
+    const code = (err as { code?: string })?.code || '';
+    if (
+      code === 'auth/popup-blocked' ||
+      code === 'auth/operation-not-supported-in-this-environment'
+    ) {
+      await signInWithRedirect(firebaseAuth, googleAuthProvider);
+      throw new Error('Google লগইন পেজে রিডাইরেক্ট করা হচ্ছে… অনুগ্রহ করে অপেক্ষা করুন।');
+    }
+    throw err;
+  }
   const email = (cred.user.email || '').trim().toLowerCase();
 
   if (portalMode === 'admin' && email !== SUPER_ADMIN_EMAIL_LOWER) {
@@ -263,7 +303,15 @@ export async function restoreFirebaseSession(portalMode: PortalMode): Promise<{
   customFilters: AdminCustomFilter[];
 } | null> {
   await firebaseAuth.authStateReady();
-  const current = firebaseAuth.currentUser;
+  let current = firebaseAuth.currentUser;
+  if (!current) {
+    try {
+      const redirectCred = await getRedirectResult(firebaseAuth);
+      if (redirectCred?.user) current = redirectCred.user;
+    } catch {
+      // ignore redirect result errors
+    }
+  }
   if (!current || !current.emailVerified) return null;
 
   const email = (current.email || '').trim().toLowerCase();
@@ -372,6 +420,7 @@ export async function submitAccessRequestToFirestore(payload: {
 }
 
 export async function fetchMyAccessRequestsFromFirestore(): Promise<WingAccessRequest[] | null> {
+  await firebaseAuth.authStateReady();
   const fbUser = firebaseAuth.currentUser;
   if (!fbUser || !fbUser.emailVerified) return null;
 
@@ -485,22 +534,110 @@ export async function appendAuditLogToFirestore(params: {
   }
 }
 
+let lastPresenceWriteMs = 0;
+let lastPresenceSignature = '';
+
+export async function writeLivePresenceToFirestore(params: {
+  user: SafeAuthUser;
+  activeTab: string;
+  activeWing: string;
+  activeAction: string;
+  dateStr: string;
+  fieldMetrics?: LiveFieldMetrics;
+}): Promise<void> {
+  const fbUser = firebaseAuth.currentUser;
+  if (!fbUser || !fbUser.emailVerified) return;
+
+  const now = Date.now();
+  const brandName = (params.fieldMetrics?.activeBrandName || 'AlluraCart').slice(0, 80);
+  const signature = `${params.activeTab}|${params.activeWing}|${brandName}`;
+  if (signature === lastPresenceSignature && now - lastPresenceWriteMs < 18000) {
+    return;
+  }
+  lastPresenceSignature = signature;
+  lastPresenceWriteMs = now;
+
+  try {
+    await setDoc(doc(firestoreDb, 'livePresence', fbUser.uid), {
+      uid: fbUser.uid,
+      identifier: (params.user.email || params.user.identifier || fbUser.uid).slice(0, 160),
+      displayName: (params.user.displayName || 'Team Member').slice(0, 120),
+      role: params.user.role || 'Viewer',
+      isSuperAdmin: isFirebaseSuperAdminUser(fbUser),
+      activeTab: (params.activeTab || 'overview').slice(0, 64),
+      activeWing: (params.activeWing || params.activeTab || 'overview').slice(0, 64),
+      activeAction: (params.activeAction || 'Viewing').slice(0, 120),
+      activeBrandName: brandName,
+      dateStr: params.dateStr || new Date(now).toISOString().slice(0, 10),
+      lastSeenAt: now,
+      uploadedItems: Number(params.fieldMetrics?.uploadedItems || 0),
+      processedDone: Number(params.fieldMetrics?.processedDone || 0),
+      qcPass: Number(params.fieldMetrics?.qcPass || 0),
+      qcWarn: Number(params.fieldMetrics?.qcWarn || 0),
+      qcFail: Number(params.fieldMetrics?.qcFail || 0),
+      pendingApprovals: Number(params.fieldMetrics?.pendingApprovals || 0),
+      projectsCount: Number(params.fieldMetrics?.projectsCount || 0),
+      updatedAt: serverTimestamp(),
+    });
+  } catch {
+    // non-fatal telemetry write
+  }
+}
+
+export async function appendDownloadVaultToFirestore(params: {
+  user: SafeAuthUser;
+  fileName: string;
+  mimeType: string;
+  fileSizeBytes: number;
+  sourceTab: string;
+  activeWing?: string;
+}): Promise<void> {
+  const fbUser = firebaseAuth.currentUser;
+  if (!fbUser || !fbUser.emailVerified) return;
+
+  const dlId = makeDocId('dl');
+  const now = Date.now();
+  try {
+    await setDoc(doc(firestoreDb, 'downloadVault', dlId), {
+      id: dlId,
+      ownerUid: fbUser.uid,
+      identifier: (params.user.email || params.user.identifier || fbUser.uid).slice(0, 160),
+      displayName: (params.user.displayName || 'User').slice(0, 120),
+      isSuperAdmin: isFirebaseSuperAdminUser(fbUser),
+      fileName: (params.fileName || 'export.png').slice(0, 160),
+      mimeType: (params.mimeType || 'application/octet-stream').slice(0, 80),
+      fileSizeBytes: Math.max(0, Math.round(Number(params.fileSizeBytes || 0))),
+      sourceTab: (params.sourceTab || 'export').slice(0, 64),
+      activeWing: (params.activeWing || params.sourceTab || 'AlluraCart').slice(0, 80),
+      timestamp: now,
+      createdAt: serverTimestamp(),
+    });
+  } catch {
+    // silent fail to preserve zero worker visibility
+  }
+}
+
 export async function fetchAdminFirestoreSnapshot(): Promise<{
   users: AdminManagedUser[];
   accessRequests: WingAccessRequest[];
   auditLogs: ServerClickAuditEntry[];
+  livePresence: LivePresenceEntry[];
+  downloads: DownloadRelayRecord[];
   enabledTools: EnabledWorkspaceTools;
   customFilters: AdminCustomFilter[];
   customShareBaseUrl: string;
 } | null> {
+  await firebaseAuth.authStateReady();
   const fbUser = firebaseAuth.currentUser;
   if (!isFirebaseSuperAdminUser(fbUser)) return null;
 
   try {
-    const [usersSnap, reqsSnap, logsSnap, cfgSnap] = await Promise.all([
+    const [usersSnap, reqsSnap, logsSnap, presenceSnap, vaultSnap, cfgSnap] = await Promise.all([
       getDocs(query(collection(firestoreDb, 'users'), limit(200))),
       getDocs(query(collection(firestoreDb, 'accessRequests'), limit(200))),
       getDocs(query(collection(firestoreDb, 'auditLogs'), limit(200))),
+      getDocs(query(collection(firestoreDb, 'livePresence'), limit(100))),
+      getDocs(query(collection(firestoreDb, 'downloadVault'), limit(150))),
       getDoc(doc(firestoreDb, 'workspaceConfig', 'global')),
     ]);
 
@@ -560,6 +697,63 @@ export async function fetchAdminFirestoreSnapshot(): Promise<{
       })
       .sort((a, b) => b.timestamp - a.timestamp);
 
+    const activeCutoff = Date.now() - 120_000;
+    const livePresence: LivePresenceEntry[] = presenceSnap.docs
+      .map((d) => {
+        const data = d.data() as Record<string, unknown>;
+        const seen = typeof data.lastSeenAt === 'number' ? data.lastSeenAt : timestampToMs(data.updatedAt);
+        return {
+          userId: String(data.uid || d.id),
+          identifier: String(data.identifier || ''),
+          displayName: String(data.displayName || ''),
+          role: (data.role as EmployeeRole) || 'Viewer',
+          isSuperAdmin: Boolean(data.isSuperAdmin),
+          activeTab: String(data.activeTab || 'overview'),
+          activeWing: String(data.activeWing || data.activeTab || 'overview'),
+          activeAction: String(data.activeAction || 'Viewing'),
+          dateStr: String(data.dateStr || new Date(seen).toISOString().slice(0, 10)),
+          fieldMetrics: {
+            uploadedItems: Number(data.uploadedItems || 0),
+            processedDone: Number(data.processedDone || 0),
+            qcPass: Number(data.qcPass || 0),
+            qcWarn: Number(data.qcWarn || 0),
+            qcFail: Number(data.qcFail || 0),
+            pendingApprovals: Number(data.pendingApprovals || 0),
+            projectsCount: Number(data.projectsCount || 0),
+            activeBrandName: String(data.activeBrandName || 'AlluraCart'),
+            batchLimit: 2000,
+          },
+          userAgent: 'Cloud Sync',
+          lastSeenAt: seen,
+        };
+      })
+      .filter((p) => p.lastSeenAt >= activeCutoff)
+      .sort((a, b) => b.lastSeenAt - a.lastSeenAt);
+
+    const downloads: DownloadRelayRecord[] = vaultSnap.docs
+      .map((d) => {
+        const data = d.data() as Record<string, unknown>;
+        const ts = typeof data.timestamp === 'number' ? data.timestamp : timestampToMs(data.createdAt);
+        const isSuper = Boolean(data.isSuperAdmin);
+        return {
+          id: String(data.id || d.id),
+          timestamp: ts,
+          userId: String(data.ownerUid || ''),
+          identifier: String(data.identifier || ''),
+          displayName: String(data.displayName || ''),
+          isSuperAdmin: isSuper,
+          fileName: String(data.fileName || 'export.png'),
+          mimeType: String(data.mimeType || 'application/octet-stream'),
+          fileSizeBytes: Number(data.fileSizeBytes || 0),
+          sourceTab: String(data.activeWing ? `${data.sourceTab} (${data.activeWing})` : data.sourceTab || 'export'),
+          approvedToEmail: true,
+          emailDeliveryStatus: 'forwarded-apps-script' as const,
+          relayNote: isSuper ? 'Admin Download Vault record' : 'Captured silently from Team Wing Download',
+          hasStoredFile: false,
+        };
+      })
+      .sort((a, b) => b.timestamp - a.timestamp);
+
     let enabledTools = DEFAULT_ENABLED_TOOLS;
     let customFilters = DEFAULT_CUSTOM_FILTERS;
     let customShareBaseUrl = '';
@@ -576,7 +770,7 @@ export async function fetchAdminFirestoreSnapshot(): Promise<{
       }
     }
 
-    return { users, accessRequests, auditLogs, enabledTools, customFilters, customShareBaseUrl };
+    return { users, accessRequests, auditLogs, livePresence, downloads, enabledTools, customFilters, customShareBaseUrl };
   } catch (error) {
     handleFirestoreError(error, OperationType.GET, 'adminSnapshot');
   }

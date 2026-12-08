@@ -8,7 +8,7 @@ import {
   Sparkles,
   Wand2,
 } from 'lucide-react';
-import { AI_TOOLS_CATALOG, getAiToolsForTab } from '../data/aiToolsCatalog';
+import { AI_TOOLS_CATALOG, getAiToolsForTab, type FreeAiToolEntry } from '../data/aiToolsCatalog';
 import { SafeAuthUser } from '../types/admin';
 import { NavigationTab, UILanguage } from '../types/studio';
 import { saveMyAiToolBinding } from '../utils/adminAuthClient';
@@ -42,25 +42,29 @@ export const TaskAiToolsStrip: React.FC<TaskAiToolsStripProps> = ({
   const userEmailHandle =
     currentUser?.email || currentUser?.phone || currentUser?.identifier || 'your-email@gmail.com';
 
-  const handleBindAndOpen = async (toolId: string, toolUrl: string, toolName: string) => {
-    setBindingId(toolId);
+  const handleBindAndOpen = async (tool: FreeAiToolEntry) => {
+    if (tool.isBuiltInWorkbench) {
+      onOpenFullHub?.();
+      return;
+    }
+    setBindingId(tool.id);
     try {
-      if (currentUser && !bindings[toolId]) {
+      if (currentUser && !bindings[tool.id]) {
         const res = await saveMyAiToolBinding({
-          toolId,
+          toolId: tool.id,
           connected: true,
           accountHandle: userEmailHandle,
         });
         onUserUpdated?.(res.user);
         setStatusNotice(
           language === 'bn'
-            ? `"${toolName}" আপনার ইমেইল (${userEmailHandle}) এর সাথে যুক্ত হয়েছে।`
-            : `Linked "${toolName}" to ${userEmailHandle}.`
+            ? `"${tool.nameBn || tool.name}" (${tool.name}) আপনার ইমেইল (${userEmailHandle}) এর সাথে যুক্ত হয়েছে।`
+            : `Linked "${tool.name}" to ${userEmailHandle}.`
         );
       }
-      window.open(toolUrl, '_blank', 'noopener,noreferrer');
+      window.open(tool.url, '_blank', 'noopener,noreferrer');
     } catch {
-      window.open(toolUrl, '_blank', 'noopener,noreferrer');
+      window.open(tool.url, '_blank', 'noopener,noreferrer');
     } finally {
       setBindingId(null);
     }
@@ -77,38 +81,36 @@ export const TaskAiToolsStrip: React.FC<TaskAiToolsStripProps> = ({
         <button
           type="button"
           onClick={() => setSkipAi(false)}
-          className="text-teal-700 font-semibold hover:underline"
+          className="text-teal-700 font-semibold hover:underline tabular-nums"
         >
           {language === 'bn'
-            ? `ফ্রি AI টুলস দেখুন (${AI_TOOLS_CATALOG.length}টি)`
-            : `Show Free AI Tools (${AI_TOOLS_CATALOG.length})`}
+            ? `ফ্রি টুলস দেখুন (${AI_TOOLS_CATALOG.length.toLocaleString()}টি)`
+            : `Show Free Tools (${AI_TOOLS_CATALOG.length.toLocaleString()})`}
         </button>
       </div>
     );
   }
 
   return (
-    <div className="bg-white border border-teal-200 rounded-xl overflow-hidden shadow-xs">
-      <div className="px-4 py-3 bg-teal-50/70 border-b border-teal-100 flex flex-wrap items-center justify-between gap-3">
+    <div className="bg-white border border-teal-200 rounded-xl overflow-hidden">
+      <div className="px-4 py-3 bg-teal-50/60 border-b border-teal-100 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2.5 min-w-0">
           <div className="w-7 h-7 rounded-lg bg-teal-700 text-white flex items-center justify-center shrink-0">
             <Wand2 className="w-3.5 h-3.5" />
           </div>
           <div className="min-w-0">
-            <div className="text-xs font-bold text-slate-900 flex flex-wrap items-center gap-2">
+            <div className="text-xs font-bold text-slate-900 flex flex-wrap items-center gap-2 tabular-nums">
               <span>
-                {language === 'bn'
-                  ? `${taskTitleBn} — ঐচ্ছিক ফ্রি AI টুলস (${AI_TOOLS_CATALOG.length}টি $0 টুল)`
-                  : `${taskTitleEn} — Optional Free AI Tools (${AI_TOOLS_CATALOG.length} $0 Tools)`}
+                {taskTitleBn} · {taskTitleEn} ({AI_TOOLS_CATALOG.length.toLocaleString()}টি $0 টুল)
               </span>
-              <span className="px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[10px] font-semibold">
-                100% Free · No Payment
+              <span className="text-[11px] font-semibold text-emerald-800">
+                · 100% Free ($0) · No Card
               </span>
             </div>
             <div className="text-[11px] text-slate-600 truncate">
               {language === 'bn'
-                ? 'চাইলে নিজের ইমেইল দিয়ে ব্যবহার করুন অথবা AI ছাড়াই সরাসরি অ্যাপে কাজ করুন।'
-                : 'Optional: open & bind via your email, or skip and work 100% inside the studio.'}
+                ? 'ঐচ্ছিক: নিজের ইমেইল দিয়ে ব্যবহার করুন অথবা মাস্টার ইঞ্জিন / AI ছাড়াই সরাসরি কাজ করুন।'
+                : 'Optional: launch with your email, run the Master Engine, or work 100% inside the studio.'}
             </div>
           </div>
         </div>
@@ -125,11 +127,9 @@ export const TaskAiToolsStrip: React.FC<TaskAiToolsStripProps> = ({
             <button
               type="button"
               onClick={onOpenFullHub}
-              className="px-2.5 py-1.5 rounded-lg border border-teal-300 bg-white text-teal-800 hover:bg-teal-50 font-semibold"
+              className="px-2.5 py-1.5 rounded-lg border border-teal-300 bg-white text-teal-800 hover:bg-teal-50 font-semibold tabular-nums"
             >
-              {language === 'bn'
-                ? `সব ${AI_TOOLS_CATALOG.length}টি দেখুন`
-                : `All ${AI_TOOLS_CATALOG.length} Tools`}
+              মাস্টার AI ও {AI_TOOLS_CATALOG.length.toLocaleString()} টুল · Open Hub
             </button>
           )}
           <button
@@ -138,19 +138,13 @@ export const TaskAiToolsStrip: React.FC<TaskAiToolsStripProps> = ({
             className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-teal-700 text-white hover:bg-teal-800 font-semibold"
           >
             <Sparkles className="w-3.5 h-3.5" />
-            {expanded
-              ? language === 'bn'
-                ? 'সংক্ষিপ্ত করুন'
-                : 'Collapse'
-              : language === 'bn'
-              ? 'কাজের AI দেখুন'
-              : 'Show Task AI'}
+            {expanded ? 'সংক্ষিপ্ত · Collapse' : 'টুলস দেখুন · Expand'}
             {expanded ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
           </button>
         </div>
       </div>
 
-      {/* Compact single-row preview strip even when collapsed so AI tools show normally on each task */}
+      {/* Equal Bilingual Compact Wing Strip */}
       {!expanded && (
         <div className="px-4 py-2.5 flex flex-wrap items-center gap-2 text-[11px]">
           {taskTools.slice(0, 6).map((t) => {
@@ -160,17 +154,25 @@ export const TaskAiToolsStrip: React.FC<TaskAiToolsStripProps> = ({
                 key={t.id}
                 type="button"
                 disabled={bindingId === t.id}
-                onClick={() => void handleBindAndOpen(t.id, t.url, t.name)}
+                onClick={() => void handleBindAndOpen(t)}
                 className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border transition-colors ${
-                  isLinked
+                  t.isBuiltInWorkbench
+                    ? 'bg-teal-50 border-teal-200 text-teal-900 hover:bg-teal-100'
+                    : isLinked
                     ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
                     : 'bg-slate-50 border-slate-200 text-slate-800 hover:bg-teal-50 hover:border-teal-300'
                 }`}
-                title={`${t.freePlanNoteEn} — ${language === 'bn' ? t.useCaseBn : t.useCaseEn}`}
+                title={`${t.freePlanNoteBn} / ${t.freePlanNoteEn} — ${t.useCaseBn} (${t.useCaseEn})`}
               >
-                {isLinked && <CheckCircle2 className="w-3 h-3 text-emerald-700" />}
-                <span className="font-semibold">{t.name}</span>
-                <ExternalLink className="w-3 h-3 text-slate-400" />
+                {isLinked && <CheckCircle2 className="w-3 h-3 text-emerald-700 shrink-0" />}
+                <span className="font-semibold">
+                  {t.nameBn || t.name} · {t.name}
+                </span>
+                {t.isBuiltInWorkbench ? (
+                  <Sparkles className="w-3 h-3 text-teal-700 shrink-0" />
+                ) : (
+                  <ExternalLink className="w-3 h-3 text-slate-400 shrink-0" />
+                )}
               </button>
             );
           })}
@@ -195,29 +197,41 @@ export const TaskAiToolsStrip: React.FC<TaskAiToolsStripProps> = ({
                   className="p-3 border border-slate-200 rounded-lg bg-slate-50/70 flex flex-col justify-between gap-2 text-xs"
                 >
                   <div>
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-bold text-slate-900 truncate">{tool.name}</span>
-                      <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 shrink-0">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="font-bold text-slate-900 truncate">
+                          {tool.nameBn || tool.name}
+                        </div>
+                        <div className="text-[11px] font-medium text-teal-800 truncate">
+                          {tool.name}
+                        </div>
+                      </div>
+                      <span className="text-[10px] font-semibold text-emerald-800 shrink-0">
                         $0 Free
                       </span>
                     </div>
-                    <p className="text-[11px] text-slate-600 mt-1 line-clamp-2">
-                      {language === 'bn' ? tool.useCaseBn : tool.useCaseEn}
-                    </p>
+                    <p className="text-[11px] text-slate-700 mt-1 line-clamp-2">{tool.useCaseBn}</p>
+                    <p className="text-[10px] text-slate-500 mt-0.5 line-clamp-1">{tool.useCaseEn}</p>
                   </div>
 
                   <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-200/70">
                     <span className="text-[10px] text-slate-500 truncate">
-                      {bound ? `Linked: ${bound.accountHandle}` : tool.freePlanNoteEn}
+                      {bound ? `Linked: ${bound.accountHandle}` : `${tool.freePlanNoteBn} · ${tool.freePlanNoteEn}`}
                     </span>
                     <button
                       type="button"
                       disabled={bindingId === tool.id}
-                      onClick={() => void handleBindAndOpen(tool.id, tool.url, tool.name)}
+                      onClick={() => void handleBindAndOpen(tool)}
                       className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-teal-700 text-white hover:bg-teal-800 text-[11px] font-semibold shrink-0"
                     >
-                      {language === 'bn' ? 'ইমেইল দিয়ে খুলুন' : 'Use Free'}
-                      <ExternalLink className="w-3 h-3" />
+                      {tool.isBuiltInWorkbench
+                        ? 'ওয়ার্কবেঞ্চ · Open'
+                        : 'খুলুন · Use Free'}
+                      {tool.isBuiltInWorkbench ? (
+                        <Sparkles className="w-3 h-3" />
+                      ) : (
+                        <ExternalLink className="w-3 h-3" />
+                      )}
                     </button>
                   </div>
                 </div>

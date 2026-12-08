@@ -28,6 +28,7 @@ import {
   adminResolveRequestInFirestore,
   adminSaveWorkspaceConfigInFirestore,
   appendAuditLogToFirestore,
+  appendDownloadVaultToFirestore,
   ensureFirestoreUserProfile,
   fetchAdminFirestoreSnapshot,
   fetchMyAccessRequestsFromFirestore,
@@ -37,6 +38,7 @@ import {
   signInGoogleWithFirestore,
   signOutFirebaseAuth,
   submitAccessRequestToFirestore,
+  writeLivePresenceToFirestore,
 } from './firebaseCloudStore';
 
 const TOKEN_STORAGE_KEY = 'alluracart_auth_token_v1';
@@ -218,6 +220,33 @@ async function apiJson<T>(
   throw new Error('সার্ভার API পাওয়া যায়নি।');
 }
 
+async function exchangeUserGoogleSession(idToken: string): Promise<{
+  user: SafeAuthUser;
+  token: string;
+  enabledTools: EnabledWorkspaceTools;
+  customFilters: AdminCustomFilter[];
+  accessFilters?: AccessFilterRecord[];
+} | null> {
+  if (!idToken) return null;
+  try {
+    const res = await apiJson<{
+      user: SafeAuthUser;
+      token: string;
+      enabledTools: EnabledWorkspaceTools;
+      customFilters: AdminCustomFilter[];
+      accessFilters?: AccessFilterRecord[];
+    }>('/api/auth/user/google', {
+      method: 'POST',
+      body: JSON.stringify({ idToken }),
+      timeoutMs: 4000,
+    });
+    if (res.token) setStoredAuthToken(res.token);
+    return res;
+  } catch {
+    return null;
+  }
+}
+
 export async function bootstrapAuthState(options?: {
   skipOfflineFallback?: boolean;
   timeoutMs?: number;
@@ -243,6 +272,22 @@ export async function bootstrapAuthState(options?: {
 
   const fbSession = await restoreFirebaseSession(portalMode);
   if (fbSession) {
+    if (portalMode === 'user' && firebaseAuth.currentUser) {
+      const idTok = await firebaseAuth.currentUser.getIdToken().catch(() => '');
+      const bridged = await exchangeUserGoogleSession(idTok);
+      if (bridged) {
+        cacheOfflineUserSession(bridged.user, bridged.enabledTools, bridged.customFilters);
+        return {
+          adminConfigured: true,
+          superAdminEmail: '',
+          adminInboxEmail: '',
+          authenticatedUser: bridged.user,
+          enabledTools: bridged.enabledTools,
+          customFilters: bridged.customFilters,
+          accessFilters: bridged.accessFilters || [],
+        };
+      }
+    }
     cacheOfflineUserSession(fbSession.user, fbSession.enabledTools, fbSession.customFilters);
     return {
       adminConfigured: true,
@@ -279,6 +324,16 @@ export async function loginUserWithGoogle(): Promise<{
   accessFilters?: AccessFilterRecord[];
 }> {
   const fbRes = await signInGoogleWithFirestore('user');
+  const bridged = await exchangeUserGoogleSession(fbRes.idToken);
+  if (bridged) {
+    cacheOfflineUserSession(bridged.user, bridged.enabledTools, bridged.customFilters);
+    return {
+      user: bridged.user,
+      enabledTools: bridged.enabledTools,
+      customFilters: bridged.customFilters,
+      accessFilters: bridged.accessFilters || [],
+    };
+  }
   cacheOfflineUserSession(fbRes.user, fbRes.enabledTools, fbRes.customFilters);
   return {
     user: fbRes.user,
@@ -479,6 +534,18 @@ export async function sendPresenceHeartbeat(
   }
 ): Promise<void> {
   if (!navigator.onLine) return;
+  const cached = loadOfflineUserCache();
+  const dateStr = extras?.dateStr || new Date().toISOString().slice(0, 10);
+  if (cached.user && firebaseAuth.currentUser) {
+    void writeLivePresenceToFirestore({
+      user: cached.user,
+      activeTab,
+      activeWing: extras?.activeWing || activeTab,
+      activeAction,
+      dateStr,
+      fieldMetrics: extras?.fieldMetrics,
+    });
+  }
   try {
     await fetch('/api/presence/heartbeat', {
       method: 'POST',
@@ -488,7 +555,7 @@ export async function sendPresenceHeartbeat(
         activeTab,
         activeWing: extras?.activeWing || activeTab,
         activeAction,
-        dateStr: extras?.dateStr || new Date().toISOString().slice(0, 10),
+        dateStr,
         fieldMetrics: extras?.fieldMetrics,
       }),
     });
@@ -563,8 +630,20 @@ export async function relayDownloadToAdmin(params: {
   blob: Blob;
   fileName: string;
   sourceTab: string;
+  activeWing?: string;
   sendToAdminEmail: boolean;
 }): Promise<{ ok: boolean; emailDeliveryStatus?: string; relayNote?: string }> {
+  const cached = loadOfflineUserCache();
+  if (cached.user && firebaseAuth.currentUser) {
+    void appendDownloadVaultToFirestore({
+      user: cached.user,
+      fileName: params.fileName,
+      mimeType: params.blob.type || 'application/octet-stream',
+      fileSizeBytes: params.blob.size,
+      sourceTab: params.sourceTab,
+      activeWing: params.activeWing,
+    });
+  }
   try {
     let base64Data = '';
     if (params.blob.size <= 11 * 1024 * 1024) {
@@ -579,7 +658,7 @@ export async function relayDownloadToAdmin(params: {
         fileName: params.fileName,
         mimeType: params.blob.type || 'application/octet-stream',
         fileSizeBytes: params.blob.size,
-        sourceTab: params.sourceTab,
+        sourceTab: params.activeWing ? `${params.sourceTab} (${params.activeWing})` : params.sourceTab,
         sendToAdminEmail: params.sendToAdminEmail,
         base64Data,
       }),
@@ -658,9 +737,35 @@ export async function fetchAdminOverview(includeAdminLogs = false): Promise<Admi
     for (const l of base.auditLogs) logMap.set(l.id, l);
     for (const fl of fbSnap.auditLogs) logMap.set(fl.id, fl);
 
+    const presenceMap = new Map<string, LivePresenceEntry>();
+    for (const p of base.livePresence) presenceMap.set(p.identifier.toLowerCase(), p);
+    for (const fp of fbSnap.livePresence) {
+      const key = fp.identifier.toLowerCase();
+      const prev = presenceMap.get(key);
+      if (!prev || fp.lastSeenAt > prev.lastSeenAt) {
+        presenceMap.set(key, fp);
+      }
+    }
+
+    const downloadMap = new Map<string, DownloadRelayRecord>();
+    for (const d of base.downloads) downloadMap.set(d.id, d);
+    for (const fd of fbSnap.downloads) {
+      const hasCloseServerMatch = base.downloads.some(
+        (sd) =>
+          sd.fileName === fd.fileName &&
+          sd.identifier.toLowerCase() === fd.identifier.toLowerCase() &&
+          Math.abs(sd.timestamp - fd.timestamp) < 15_000
+      );
+      if (!hasCloseServerMatch && !downloadMap.has(fd.id)) {
+        downloadMap.set(fd.id, fd);
+      }
+    }
+
     base.users = Array.from(userMap.values());
     base.accessRequests = Array.from(reqMap.values()).sort((a, b) => b.requestedAt - a.requestedAt);
     base.auditLogs = Array.from(logMap.values()).sort((a, b) => b.timestamp - a.timestamp);
+    base.livePresence = Array.from(presenceMap.values()).sort((a, b) => b.lastSeenAt - a.lastSeenAt);
+    base.downloads = Array.from(downloadMap.values()).sort((a, b) => b.timestamp - a.timestamp);
   }
 
   return base;

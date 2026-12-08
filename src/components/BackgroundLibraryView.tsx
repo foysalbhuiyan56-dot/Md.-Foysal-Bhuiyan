@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Check, Palette, Plus, Search, Upload } from 'lucide-react';
 import { BACKGROUND_COLLECTIONS } from '../data/backgrounds';
 import {
@@ -13,6 +13,7 @@ interface BackgroundLibraryViewProps {
   backgrounds: BackgroundPreset[];
   selectedBackgroundIds: string[];
   isReadOnlyPreview?: boolean;
+  externalSearchQuery?: string;
   wingBarNode?: React.ReactNode;
   taskAiStripNode?: React.ReactNode;
   onBlockedAction?: (msg: string) => void;
@@ -34,6 +35,7 @@ export const BackgroundLibraryView: React.FC<BackgroundLibraryViewProps> = ({
   backgrounds,
   selectedBackgroundIds,
   isReadOnlyPreview = false,
+  externalSearchQuery,
   wingBarNode,
   taskAiStripNode,
   onBlockedAction,
@@ -43,6 +45,12 @@ export const BackgroundLibraryView: React.FC<BackgroundLibraryViewProps> = ({
 }) => {
   const [collectionFilter, setCollectionFilter] = useState<'ALL' | BackgroundCollectionName>('ALL');
   const [search, setSearch] = useState('');
+
+  useEffect(() => {
+    if (externalSearchQuery !== undefined) {
+      setSearch(externalSearchQuery);
+    }
+  }, [externalSearchQuery]);
   const [customName, setCustomName] = useState('Custom Studio Backdrop');
   const [fillType, setFillType] = useState<'solid' | 'gradient'>('gradient');
   const [color1, setColor1] = useState('#0F172A');

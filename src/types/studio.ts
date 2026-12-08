@@ -125,6 +125,9 @@ export type NavigationTab =
   | 'social-studio'
   | 'branding-studio'
   | 'product-studio'
+  | 'master-automation'
+  | 'whitelist-admin'
+  | 'order-tracker'
   | 'upload'
   | 'presets'
   | 'templates'
@@ -141,7 +144,9 @@ export type NavigationTab =
   | 'settings'
   | 'admin-control'
   | 'ai-tools'
-  | 'access-studio';
+  | 'google-images'
+  | 'access-studio'
+  | 'gmail-controller';
 
 export type FileCompatibilityTier =
   | 'directly-supported'
@@ -166,7 +171,7 @@ export interface SizePreset {
   height: number;
   ratioLabel: string;
   description: string;
-  specSource?: 'pdf' | 'legacy' | 'website-wing';
+  specSource?: 'pdf' | 'legacy' | 'website-wing' | 'social-wing' | 'worldwide';
   pdfGroup?: PdfSpecGroup;
   safeZoneNote?: string;
   formatNote?: string;

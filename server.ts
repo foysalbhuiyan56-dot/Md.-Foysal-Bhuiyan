@@ -138,7 +138,7 @@ function normalizeCanvaDesign(
 async function startServer() {
   const app = express();
   app.set('trust proxy', 1);
-  app.use(express.json({ limit: '1mb' }));
+  app.use(express.json({ limit: '2mb' }));
   mountControlRoutes(app);
 
   app.get('/api/canva/status', (req: Request, res: Response) => {

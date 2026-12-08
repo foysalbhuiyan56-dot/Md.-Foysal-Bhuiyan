@@ -61,25 +61,15 @@ const isAiStudioPreview =
       }
     })());
 
+import { autoWarmUpOfflineDatabase } from './utils/offlineCatalogDB';
+
 if ('serviceWorker' in navigator) {
-  if (!import.meta.env.PROD || isAiStudioPreview) {
-    navigator.serviceWorker
-      .getRegistrations()
-      .then((regs) => Promise.all(regs.map((reg) => reg.unregister())))
-      .catch(() => undefined);
-    if ('caches' in window) {
-      caches
-        .keys()
-        .then((keys) =>
-          Promise.all(keys.filter((k) => k.startsWith('allura-')).map((k) => caches.delete(k)))
-        )
-        .catch(() => undefined);
-    }
-  } else {
-    window.addEventListener('load', () => {
-      navigator.serviceWorker.register('/sw.js').catch(() => undefined);
-    });
-  }
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('/sw.js').catch(() => undefined);
+    void autoWarmUpOfflineDatabase();
+  });
+} else {
+  void autoWarmUpOfflineDatabase();
 }
 
 createRoot(document.getElementById('root')!).render(

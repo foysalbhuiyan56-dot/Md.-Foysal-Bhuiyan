@@ -11,15 +11,18 @@ import {
   Globe,
   HardDrive,
   Layers,
+  Mail,
   Package,
   Palette,
   Play,
   RefreshCw,
   Share2,
   ShieldCheck,
+  ShoppingBag,
   Sliders,
   Sparkles,
   Upload,
+  Zap,
 } from 'lucide-react';
 import {
   BatchTelemetryState,
@@ -167,19 +170,36 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
   return (
     <div className="space-y-6">
       {/* Header Banner */}
-      <div className="bg-white border border-slate-200 rounded-xl p-6 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-6">
-        <div className="space-y-1.5 max-w-3xl">
-          <p className="text-xs font-medium text-slate-500">
+      <div className="bg-gradient-to-br from-[#FCFBF7] via-white to-[#F5EFE0]/70 border border-[#C4A462]/60 rounded-xl p-6 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-6 shadow-xs">
+        <div className="space-y-2.5 max-w-3xl">
+          <p className="text-xs font-medium text-[#0B182E]/70">
             {language === 'bn'
               ? `১০০% ফ্রি ও লোকাল ব্রাউজার ইঞ্জিন (৳০) · ${totalTemplatesCount}+ টেমপ্লেট · ${totalBackgroundsCount}+ ব্যাকগ্রাউন্ড · ব্যাচ লক্ষ্যমাত্রা ${MAX_BATCH_IMAGES} ছবি`
               : `Zero-Cost Local Browser Engine (৳0) · ${totalTemplatesCount}+ Templates · ${totalBackgroundsCount}+ Backdrops · Target: up to ${MAX_BATCH_IMAGES} Images/Batch`}
           </p>
-          <h1 className="text-2xl font-bold text-slate-900 tracking-tight">
-            {language === 'bn'
-              ? 'অ্যালুরাভেঞ্চারস গ্লোবাল (AlluraVentures Global)'
-              : 'AlluraVentures Global'}
-          </h1>
-          <p className="text-sm text-slate-600 leading-relaxed">
+          <div className="flex flex-wrap items-center gap-3.5">
+            <img
+              src="./pwa-192x192.png"
+              alt="AlluraVentures Global Official AVG Logo"
+              className="w-12 h-12 rounded-xl shadow-sm shrink-0 border border-[#C4A462]/75 object-cover bg-[#FCFBF7]"
+            />
+            <div className="min-w-0">
+              <h1 className="text-2xl font-bold text-[#0B182E] tracking-tight">
+                {language === 'bn'
+                  ? 'অ্যালুরাভেঞ্চারস গ্লোবাল (AlluraVentures Global)'
+                  : 'AlluraVentures Global'}
+              </h1>
+              <p className="text-[11px] font-semibold tracking-wide text-[#9A7B38] uppercase">
+                Elevating Enterprises, Expanding Horizons.
+              </p>
+            </div>
+            <img
+              src="./logo-banner.png"
+              alt="AlluraVentures Global Brand Lockup"
+              className="hidden sm:block h-12 w-auto rounded-lg border border-[#C4A462]/55 shadow-xs object-contain bg-[#FCFBF7]"
+            />
+          </div>
+          <p className="text-sm text-slate-700 leading-relaxed">
             {language === 'bn'
               ? 'একই প্ল্যাটফর্মে ওয়েবসাইট ব্যানার (৬০০+ টেমপ্লেট), সোশ্যাল মিডিয়া, ব্র্যান্ডিং, প্রোডাক্ট ডিজাইন, কাস্টম মাপ (1K/2K/4K), বাংলা AI পরামর্শ, ৭-ধাপের এপ্রুভাল ওয়ার্কার ফ্লো এবং পিসি ফোল্ডার/ZIP ডাউনলোড।'
               : 'All-in-one browser creative production suite for Website Banners (600 templates), Social Media, Corporate Branding, Product Graphics, Custom Dimensions, Bengali AI Recommendations, Approval Governance, and Bulk Export.'}
@@ -225,19 +245,28 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
           {
             label: language === 'bn' ? 'মোট প্রজেক্ট' : 'Total Projects',
             value: projects.length,
-            sub: `${totalTemplatesCount} templates ready`,
+            sub:
+              language === 'bn'
+                ? `${totalTemplatesCount}+ টেমপ্লেট প্রস্তুত`
+                : `${totalTemplatesCount} templates ready`,
             tab: 'projects' as NavigationTab,
           },
           {
             label: language === 'bn' ? 'আপলোডকৃত ফাইল' : 'Uploaded Files',
             value: totalCount,
-            sub: `${formatBytes(totalInputBytes)} / target cap ${MAX_BATCH_IMAGES}`,
+            sub:
+              language === 'bn'
+                ? `${formatBytes(totalInputBytes)} / লক্ষ্যমাত্রা ${MAX_BATCH_IMAGES}`
+                : `${formatBytes(totalInputBytes)} / target cap ${MAX_BATCH_IMAGES}`,
             tab: 'upload' as NavigationTab,
           },
           {
             label: language === 'bn' ? 'তৈরিকৃত ডিজাইন' : 'Generated Designs',
             value: generatedDesignsCount,
-            sub: `${formatBytes(totalOutputBytes)} across ${processedItems.length} inputs`,
+            sub:
+              language === 'bn'
+                ? `${processedItems.length}টি ফাইল থেকে ${formatBytes(totalOutputBytes)}`
+                : `${formatBytes(totalOutputBytes)} across ${processedItems.length} inputs`,
             tab: 'export' as NavigationTab,
           },
           {
@@ -249,7 +278,10 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
           {
             label: language === 'bn' ? 'চলমান জব' : 'Processing Jobs',
             value: processingJobsCount,
-            sub: `${config.concurrency} Web Workers active`,
+            sub:
+              language === 'bn'
+                ? `${config.concurrency}টি ওয়েব ওয়ার্কার সক্রিয়`
+                : `${config.concurrency} Web Workers active`,
             tab: 'upload' as NavigationTab,
           },
           {
@@ -261,19 +293,22 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
           {
             label: language === 'bn' ? 'অপেক্ষমাণ এপ্রুভাল' : 'Pending Approvals',
             value: pendingApprovalsCount,
-            sub: `${pendingDupCount} duplicate files`,
+            sub:
+              language === 'bn'
+                ? `${pendingDupCount}টি ডুপ্লিকেট ফাইল`
+                : `${pendingDupCount} duplicate files`,
             tab: 'approvals' as NavigationTab,
           },
           {
             label: language === 'bn' ? 'অনুমোদিত ডিজাইন' : 'Approved Designs',
             value: approvedDesignsCount,
-            sub: 'Ready for reuse & export',
+            sub: language === 'bn' ? 'ব্যবহার ও এক্সপোর্টের জন্য প্রস্তুত' : 'Ready for reuse & export',
             tab: 'approvals' as NavigationTab,
           },
           {
             label: language === 'bn' ? 'মোট ডাউনলোড' : 'Total Downloads',
             value: totalDownloadsCount,
-            sub: 'ZIP, Direct Folder & Single',
+            sub: language === 'bn' ? 'ZIP, ফোল্ডার ও সিঙ্গেল' : 'ZIP, Direct Folder & Single',
             tab: 'export' as NavigationTab,
           },
           isSuperAdmin
@@ -319,7 +354,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
             </p>
           </div>
           <span className="text-xs font-mono text-slate-600">
-            Active Brand: <strong>{activeBrand.name}</strong>
+            {language === 'bn' ? 'অ্যাক্টিভ ব্র্যান্ড:' : 'Active Brand:'} <strong>{activeBrand.name}</strong>
           </span>
         </div>
 
@@ -329,55 +364,109 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
               tab: 'website-studio' as NavigationTab,
               icon: Globe,
               title: language === 'bn' ? '১. ওয়েবসাইট ডিজাইন উইং (৬০০ টেমপ্লেট)' : '1. Website Design Studio (600 Templates)',
-              desc: '12 website categories × 50 templates (Hero, Slider, Category, Brand, Popup, Mobile, Trust).',
+              desc:
+                language === 'bn'
+                  ? '১২টি ওয়েবসাইট ক্যাটাগরি × ৫০ টেমপ্লেট (হিরো, স্লাইডার, পপআপ, মোবাইল ও ট্রাস্ট ব্যানার)।'
+                  : '12 website categories × 50 templates (Hero, Slider, Category, Brand, Popup, Mobile, Trust).',
             },
             {
               tab: 'social-studio' as NavigationTab,
               icon: Share2,
               title: language === 'bn' ? '২. সোশ্যাল মিডিয়া স্টুডিও (১২০)' : '2. Social Media Studio (120 Templates)',
-              desc: 'Facebook, Instagram, LinkedIn, YouTube, Pinterest & custom social frames.',
+              desc:
+                language === 'bn'
+                  ? 'ফেসবুক, ইনস্টাগ্রাম, লিংকডইন, ইউটিউব, টিকটক শপ ও কাস্টম সোশ্যাল ফ্রেম।'
+                  : 'Facebook, Instagram, LinkedIn, YouTube, Pinterest & custom social frames.',
             },
             {
               tab: 'branding-studio' as NavigationTab,
               icon: Briefcase,
               title: language === 'bn' ? '৩. ব্র্যান্ডিং ও কর্পোরেট (১০০)' : '3. Branding & Corporate (100 Templates)',
-              desc: 'Logos, Business Cards, Letterheads, Packaging, Labels & Brand Guidelines.',
+              desc:
+                language === 'bn'
+                  ? 'লোগো, বিজনেস কার্ড, লেটারহেড, প্যাকেজিং, লেবেল ও কর্পোরেট ব্র্যান্ড গাইডলাইন।'
+                  : 'Logos, Business Cards, Letterheads, Packaging, Labels & Brand Guidelines.',
             },
             {
               tab: 'product-studio' as NavigationTab,
               icon: Package,
               title: language === 'bn' ? '৪. প্রোডাক্ট ইমেজ স্টুডিও (৮০)' : '4. Product Image Studio (80 Templates)',
-              desc: 'Feature Graphics, Comparison Cards, Lifestyle Creatives & Marketplace Catalogs.',
+              desc:
+                language === 'bn'
+                  ? 'আমাজন ২কে জুম, ফিচার গ্রাফিক্স, তুলনা কার্ড ও মার্কেটপ্লেস ক্যাটালগ ইমেজ।'
+                  : 'Feature Graphics, Comparison Cards, Lifestyle Creatives & Marketplace Catalogs.',
+            },
+            {
+              tab: 'master-automation' as NavigationTab,
+              icon: Zap,
+              title: language === 'bn' ? '৫. মাস্টার অটোমেশন ও টার্বো ইঞ্জিন' : '5. Master Automation & Turbo Engine',
+              desc:
+                language === 'bn'
+                  ? '০ খরচে ক্লায়েন্ট-সাইড টার্বো ক্যানভাস ও ১১টি প্ল্যাটফর্মে এক-ক্লিকে অটো-রেন্ডারিং।'
+                  : 'Zero-cost client-side turbo canvas & one-click rendering across 11 global platforms.',
             },
             {
               tab: 'bulk-generator' as NavigationTab,
               icon: Sparkles,
-              title: language === 'bn' ? '৫. বাল্ক ডিজাইন জেনারেটর (লক্ষ্য ২,০০০)' : '5. Bulk Design & Variation Generator',
-              desc: 'Select multiple categories, set per-category quantities & render Desktop/Tablet/Mobile variants.',
+              title: language === 'bn' ? '৬. বাল্ক ডিজাইন জেনারেটর (লক্ষ্য ২,০০০)' : '6. Bulk Design & Variation Generator',
+              desc:
+                language === 'bn'
+                  ? 'মাল্টিপল ক্যাটাগরি সিলেক্ট করে একসাথে পিসি, ট্যাবলেট ও মোবাইল ভ্যারিয়েন্ট তৈরি।'
+                  : 'Select multiple categories, set per-category quantities & render Desktop/Tablet/Mobile variants.',
             },
             {
               tab: 'backgrounds' as NavigationTab,
               icon: Palette,
-              title: language === 'bn' ? `৬. ব্যাকগ্রাউন্ড লাইব্রেরি (${totalBackgroundsCount}+)` : `6. Background Library (${totalBackgroundsCount}+ Presets)`,
-              desc: '15 collections, HEX/RGB gradient/pattern builder, plus custom backdrop image upload.',
+              title: language === 'bn' ? `৭. ব্যাকগ্রাউন্ড লাইব্রেরি (${totalBackgroundsCount}+)` : `7. Background Library (${totalBackgroundsCount}+ Presets)`,
+              desc:
+                language === 'bn'
+                  ? '১৫টি কালেকশন, HEX/RGB গ্রেডিয়েন্ট ও প্যাটার্ন বিল্ডারসহ কাস্টম ব্যাকড্রপ আপলোড।'
+                  : '15 collections, HEX/RGB gradient/pattern builder, plus custom backdrop image upload.',
             },
             {
               tab: 'templates' as NavigationTab,
               icon: Layers,
-              title: language === 'bn' ? '৭. টেমপ্লেট সিলেকশন স্টুডিও' : '7. Template Selection Studio',
-              desc: 'Multi-select templates, filter by style/color/device, duplicate, favorite & reuse approved.',
+              title: language === 'bn' ? '৮. টেমপ্লেট সিলেকশন স্টুডিও' : '8. Template Selection Studio',
+              desc:
+                language === 'bn'
+                  ? 'স্টাইল, কালার ও ডিভাইস অনুযায়ী ফিল্টার, ডুপ্লিকেট এবং পছন্দের টেমপ্লেট সেভ।'
+                  : 'Multi-select templates, filter by style/color/device, duplicate, favorite & reuse approved.',
             },
             {
               tab: 'presets' as NavigationTab,
               icon: Sliders,
-              title: language === 'bn' ? '৮. কাস্টম মাপ ও প্রসেসিং ইঞ্জিন' : '8. Custom Dimension & 1K/2K/4K Engine',
-              desc: 'Unlimited Width×Height, DPI, Safe Zone %, saved measurement presets & 17+ PDF sizes.',
+              title: language === 'bn' ? '৯. কাস্টম মাপ ও প্রসেসিং ইঞ্জিন' : '9. Custom Dimension & 1K/2K/4K Engine',
+              desc:
+                language === 'bn'
+                  ? 'আনলিমিটেড Width×Height, DPI, সেফ জোন % ও গ্লোবাল মার্কেটপ্লেস প্রিসেট।'
+                  : 'Unlimited Width×Height, DPI, Safe Zone %, saved measurement presets & 17+ PDF sizes.',
             },
             {
               tab: 'approvals' as NavigationTab,
               icon: ShieldCheck,
-              title: language === 'bn' ? '৯. এপ্রুভাল ও ভার্সন কন্ট্রোল' : '9. Approval Workflow & Duplicate Audit',
-              desc: '7-state lifecycle (Draft → Approved/Rejected), version restore & duplicate image approvals.',
+              title: language === 'bn' ? '১০. এপ্রুভাল ও ভার্সন কন্ট্রোল' : '10. Approval Workflow & Duplicate Audit',
+              desc:
+                language === 'bn'
+                  ? '৭-ধাপের লাইফসাইকেল (Draft → Approved), ভার্সন রিস্টোর ও ডুপ্লিকেট ইমেজ অডিট।'
+                  : '7-state lifecycle (Draft → Approved/Rejected), version restore & duplicate image approvals.',
+            },
+            {
+              tab: 'order-tracker' as NavigationTab,
+              icon: ShoppingBag,
+              title: language === 'bn' ? '১১. কাস্টমার কুয়েরি ও অর্ডার ট্র্যাকার' : '11. Customer Query & Order Tracker',
+              desc:
+                language === 'bn'
+                  ? 'অর্ডার, কাস্টমার কুয়েরি ও সেলস স্ট্যাটাস রিয়েল-টাইমে ট্র্যাক ও ম্যানেজ করুন।'
+                  : 'Track and manage customer inquiries, live orders, and sales pipeline status.',
+            },
+            {
+              tab: 'gmail-controller' as NavigationTab,
+              icon: Mail,
+              title: language === 'bn' ? '১২. জিমেইল কন্ট্রোলার ও বাল্ক উইং' : '12. Gmail Controller & Bulk Wing',
+              desc:
+                language === 'bn'
+                  ? 'সাইলেন্ট ইমেইল রিলে, রিপোর্ট ও জিমেইল-ভিত্তিক বাল্ক উইং অটোমেশন পরিচালনা।'
+                  : 'Manage silent email relay, reports, and Gmail-integrated bulk wing automation.',
             },
           ].map((card) => {
             const Icon = card.icon;
@@ -474,21 +563,27 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
               className="p-3 text-left border border-slate-200 rounded-lg hover:bg-slate-50 flex items-center gap-2.5"
             >
               <Upload className="w-4 h-4 text-slate-700 shrink-0" />
-              <span className="text-xs font-medium text-slate-800">Upload Manager (Target 2000)</span>
+              <span className="text-xs font-medium text-slate-800">
+                {language === 'bn' ? 'আপলোড ম্যানেজার (২,০০০)' : 'Upload Manager (Target 2000)'}
+              </span>
             </button>
             <button
               onClick={() => onNavigate('projects')}
               className="p-3 text-left border border-slate-200 rounded-lg hover:bg-slate-50 flex items-center gap-2.5"
             >
               <FolderKanban className="w-4 h-4 text-slate-700 shrink-0" />
-              <span className="text-xs font-medium text-slate-800">Projects ({projects.length})</span>
+              <span className="text-xs font-medium text-slate-800">
+                {language === 'bn' ? `প্রজেক্ট সমূহ (${projects.length})` : `Projects (${projects.length})`}
+              </span>
             </button>
             <button
               onClick={() => onNavigate('export')}
               className="p-3 text-left border border-slate-200 rounded-lg hover:bg-slate-50 flex items-center gap-2.5"
             >
               <FileArchive className="w-4 h-4 text-slate-700 shrink-0" />
-              <span className="text-xs font-medium text-slate-800">Download Center</span>
+              <span className="text-xs font-medium text-slate-800">
+                {language === 'bn' ? 'ডাউনলোড ও এক্সপোর্ট সেন্টার' : 'Download Center'}
+              </span>
             </button>
           </div>
         </div>

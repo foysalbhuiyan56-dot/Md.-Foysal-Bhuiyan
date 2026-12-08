@@ -364,7 +364,7 @@ export const CanvaIntegrationsPanel: React.FC<CanvaIntegrationsPanelProps> = ({
             type="email"
             value={emailInput}
             onChange={(e) => setEmailInput(e.target.value)}
-            placeholder="Your Canva registered email (e.g., alluracart@gmail.com)"
+            placeholder="Your Canva registered email (e.g., team@alluraventures.com)"
             aria-label="Canva Registered Email"
             className="flex-1 min-w-[240px] px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs"
           />

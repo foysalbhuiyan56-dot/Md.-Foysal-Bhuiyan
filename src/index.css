@@ -2,8 +2,10 @@
 
 @layer base {
   :root {
-    --brand-accent: #1d4ed8;
-    --brand-accent-soft: rgba(29, 78, 216, 0.08);
+    --brand-accent: #0B182E;
+    --brand-gold: #C4A462;
+    --brand-ivory: #FCFBF7;
+    --brand-accent-soft: rgba(11, 24, 46, 0.08);
     --font-display: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
     --font-sans: 'DM Sans', -apple-system, BlinkMacSystemFont, sans-serif;
     --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;

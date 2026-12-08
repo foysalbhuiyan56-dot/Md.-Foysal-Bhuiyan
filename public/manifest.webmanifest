@@ -1,28 +1,28 @@
 {
   "id": "/",
   "name": "AlluraVentures Global",
-  "short_name": "AlluraVentures",
-  "description": "Free, offline-capable, browser-based bulk image processing, creative banner design, brand assets, QC checker, and ZIP export studio.",
+  "short_name": "AlluraGlobal",
+  "description": "Elevating Enterprises, Expanding Horizons — Free, offline-capable bulk creative design studio, brand asset manager, QC engine, and export workbench.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
-  "theme_color": "#0f172a",
-  "background_color": "#f8fafc",
+  "theme_color": "#0B182E",
+  "background_color": "#FCFBF7",
   "icons": [
     {
-      "src": "/pwa-192x192.png",
+      "src": "./pwa-192x192.png",
       "sizes": "192x192",
       "type": "image/png",
       "purpose": "any"
     },
     {
-      "src": "/pwa-512x512.png",
+      "src": "./pwa-512x512.png",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "any"
     },
     {
-      "src": "/pwa-maskable-512x512.png",
+      "src": "./pwa-maskable-512x512.png",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "maskable"

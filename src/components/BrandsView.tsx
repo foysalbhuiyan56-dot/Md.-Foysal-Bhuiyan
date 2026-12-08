@@ -8,6 +8,7 @@ interface BrandsViewProps {
   activeBrandId: string;
   canDelete?: boolean;
   isReadOnlyPreview?: boolean;
+  externalSearchQuery?: string;
   wingBarNode?: React.ReactNode;
   taskAiStripNode?: React.ReactNode;
   onBlockedAction?: (msg: string) => void;
@@ -22,6 +23,7 @@ export const BrandsView: React.FC<BrandsViewProps> = ({
   activeBrandId,
   canDelete = false,
   isReadOnlyPreview = false,
+  externalSearchQuery = '',
   wingBarNode,
   taskAiStripNode,
   onBlockedAction,
@@ -33,10 +35,31 @@ export const BrandsView: React.FC<BrandsViewProps> = ({
   const [newBrandName, setNewBrandName] = useState('');
   const logoInputRef = useRef<HTMLInputElement>(null);
 
+  const filteredBrands = React.useMemo(() => {
+    const q = externalSearchQuery.trim().toLowerCase();
+    if (!q) return brands;
+    return brands.filter(
+      (b) =>
+        b.name.toLowerCase().includes(q) ||
+        b.fontFamily.toLowerCase().includes(q) ||
+        (b.notes || '').toLowerCase().includes(q) ||
+        b.primaryColor.toLowerCase().includes(q) ||
+        b.accentColor.toLowerCase().includes(q)
+    );
+  }, [brands, externalSearchQuery]);
+
   const selectedBrand =
     brands.find((b) => b.id === activeBrandId) || brands[0];
 
+  const isOfficialWingLocked = Boolean(selectedBrand?.isDefaultPreset && !canDelete);
+  const isConfigLocked = isReadOnlyPreview || isOfficialWingLocked;
+
   const handleLogoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (isConfigLocked) {
+      onBlockedAction?.('অফিশিয়াল কোম্পানি উইং-এর লোগো পরিবর্তন করা লক আছে — শুধুমাত্র Admin পরিবর্তন করতে পারবেন।');
+      e.target.value = '';
+      return;
+    }
     const file = e.target.files?.[0];
     if (!file || !selectedBrand) return;
     const reader = new FileReader();
@@ -49,6 +72,10 @@ export const BrandsView: React.FC<BrandsViewProps> = ({
 
   const toggleDefaultPreset = (presetId: string) => {
     if (!selectedBrand) return;
+    if (isConfigLocked) {
+      onBlockedAction?.('অফিশিয়াল কোম্পানি উইং প্রিসেট এডিট করা লক আছে — শুধুমাত্র Admin পরিবর্তন করতে পারবেন।');
+      return;
+    }
     const exists = selectedBrand.defaultPresetIds.includes(presetId);
     const next = exists
       ? selectedBrand.defaultPresetIds.filter((x) => x !== presetId)
@@ -100,34 +127,40 @@ export const BrandsView: React.FC<BrandsViewProps> = ({
         </div>
 
         <div className="divide-y divide-slate-100 border border-slate-200 rounded-lg overflow-hidden">
-          {brands.map((brand) => {
-            const active = brand.id === selectedBrand?.id;
-            return (
-              <div
-                key={brand.id}
-                onClick={() => onSelectActiveBrand(brand.id)}
-                className={`px-3.5 py-2.5 cursor-pointer flex items-center justify-between gap-2 ${
-                  active ? 'bg-blue-50/60' : 'bg-white hover:bg-slate-50'
-                }`}
-              >
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <span
-                    className="w-3 h-3 rounded-sm border border-slate-300 shrink-0"
-                    style={{ backgroundColor: brand.accentColor }}
-                  />
-                  <div className="min-w-0">
-                    <div className="text-xs font-semibold text-slate-900 truncate">
-                      {brand.name}
-                    </div>
-                    <div className="text-[11px] text-slate-500">
-                      {brand.logoDataUrl ? 'Logo uploaded' : 'No logo uploaded'}
+          {filteredBrands.length === 0 ? (
+            <div className="px-3.5 py-4 text-xs text-slate-500 text-center">
+              No matching brands found for "{externalSearchQuery}".
+            </div>
+          ) : (
+            filteredBrands.map((brand) => {
+              const active = brand.id === selectedBrand?.id;
+              return (
+                <div
+                  key={brand.id}
+                  onClick={() => onSelectActiveBrand(brand.id)}
+                  className={`px-3.5 py-2.5 cursor-pointer flex items-center justify-between gap-2 ${
+                    active ? 'bg-blue-50/60' : 'bg-white hover:bg-slate-50'
+                  }`}
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <span
+                      className="w-3 h-3 rounded-sm border border-slate-300 shrink-0"
+                      style={{ backgroundColor: brand.accentColor }}
+                    />
+                    <div className="min-w-0">
+                      <div className="text-xs font-semibold text-slate-900 truncate">
+                        {brand.name}
+                      </div>
+                      <div className="text-[11px] text-slate-500">
+                        {brand.logoDataUrl ? 'Logo uploaded' : 'No logo uploaded'}
+                      </div>
                     </div>
                   </div>
+                  {active && <Check className="w-4 h-4 text-blue-700 shrink-0" />}
                 </div>
-                {active && <Check className="w-4 h-4 text-blue-700 shrink-0" />}
-              </div>
-            );
-          })}
+              );
+            })
+          )}
         </div>
       </div>
 
@@ -161,6 +194,16 @@ export const BrandsView: React.FC<BrandsViewProps> = ({
             )}
           </div>
 
+          {isOfficialWingLocked && (
+            <div className="flex items-start gap-2.5 px-3.5 py-2.5 bg-amber-50 border border-amber-200 rounded-lg text-xs text-amber-900">
+              <Lock className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+              <div>
+                <span className="font-semibold">Official Company Wing (Admin Protected):</span>{' '}
+                You can select this wing and produce campaigns across all Creative Studios, Automation, and Export tools, while core wing identity, deletion, and admin brand assets remain locked.
+              </div>
+            </div>
+          )}
+
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
             {/* Identity & Logo Upload */}
             <div className="space-y-4">
@@ -171,10 +214,11 @@ export const BrandsView: React.FC<BrandsViewProps> = ({
                 <input
                   type="text"
                   value={selectedBrand.name}
+                  disabled={isConfigLocked}
                   onChange={(e) =>
                     onUpdateBrand(selectedBrand.id, { name: e.target.value })
                   }
-                  className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
+                  className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg disabled:bg-slate-100 disabled:text-slate-500 disabled:cursor-not-allowed"
                 />
               </div>
 
@@ -185,6 +229,7 @@ export const BrandsView: React.FC<BrandsViewProps> = ({
                 <input
                   ref={logoInputRef}
                   type="file"
+                  disabled={isConfigLocked}
                   accept="image/png,image/svg+xml,image/webp,image/jpeg"
                   onChange={handleLogoUpload}
                   className="hidden"
@@ -204,11 +249,19 @@ export const BrandsView: React.FC<BrandsViewProps> = ({
 
                   <div className="flex items-center gap-2">
                     <button
-                      onClick={() => logoInputRef.current?.click()}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-800 bg-white border border-slate-300 rounded-lg hover:bg-slate-50"
+                      type="button"
+                      disabled={isConfigLocked}
+                      onClick={() => {
+                        if (isConfigLocked) {
+                          onBlockedAction?.('অফিশিয়াল কোম্পানি উইং লোগো পরিবর্তন করা লক আছে।');
+                          return;
+                        }
+                        logoInputRef.current?.click();
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-800 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 disabled:opacity-50 disabled:cursor-not-allowed"
                     >
-                      <Upload className="w-3.5 h-3.5" />
-                      Upload Logo
+                      {isConfigLocked ? <Lock className="w-3.5 h-3.5" /> : <Upload className="w-3.5 h-3.5" />}
+                      {isConfigLocked ? 'Locked' : 'Upload Logo'}
                     </button>
                     {selectedBrand.logoDataUrl && (
                       <button
@@ -235,10 +288,11 @@ export const BrandsView: React.FC<BrandsViewProps> = ({
                 </label>
                 <select
                   value={selectedBrand.fontFamily}
+                  disabled={isConfigLocked}
                   onChange={(e) =>
                     onUpdateBrand(selectedBrand.id, { fontFamily: e.target.value })
                   }
-                  className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
+                  className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white disabled:bg-slate-100 disabled:text-slate-500 disabled:cursor-not-allowed"
                 >
                   {AVAILABLE_FONTS.map((f) => (
                     <option key={f} value={f}>
@@ -258,11 +312,12 @@ export const BrandsView: React.FC<BrandsViewProps> = ({
                   </label>
                   <input
                     type="color"
+                    disabled={isConfigLocked}
                     value={selectedBrand.primaryColor}
                     onChange={(e) =>
                       onUpdateBrand(selectedBrand.id, { primaryColor: e.target.value })
                     }
-                    className="w-full h-9 border border-slate-300 rounded cursor-pointer"
+                    className="w-full h-9 border border-slate-300 rounded cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
                   />
                   <div className="text-[11px] font-mono text-slate-600 mt-1">
                     {selectedBrand.primaryColor}
@@ -274,11 +329,12 @@ export const BrandsView: React.FC<BrandsViewProps> = ({
                   </label>
                   <input
                     type="color"
+                    disabled={isConfigLocked}
                     value={selectedBrand.secondaryColor}
                     onChange={(e) =>
                       onUpdateBrand(selectedBrand.id, { secondaryColor: e.target.value })
                     }
-                    className="w-full h-9 border border-slate-300 rounded cursor-pointer"
+                    className="w-full h-9 border border-slate-300 rounded cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
                   />
                   <div className="text-[11px] font-mono text-slate-600 mt-1">
                     {selectedBrand.secondaryColor}
@@ -290,11 +346,12 @@ export const BrandsView: React.FC<BrandsViewProps> = ({
                   </label>
                   <input
                     type="color"
+                    disabled={isConfigLocked}
                     value={selectedBrand.accentColor}
                     onChange={(e) =>
                       onUpdateBrand(selectedBrand.id, { accentColor: e.target.value })
                     }
-                    className="w-full h-9 border border-slate-300 rounded cursor-pointer"
+                    className="w-full h-9 border border-slate-300 rounded cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
                   />
                   <div className="text-[11px] font-mono text-slate-600 mt-1">
                     {selectedBrand.accentColor}
@@ -306,6 +363,7 @@ export const BrandsView: React.FC<BrandsViewProps> = ({
                 <label className="flex items-center gap-2 text-xs font-semibold text-slate-900 cursor-pointer">
                   <input
                     type="checkbox"
+                    disabled={isConfigLocked}
                     checked={selectedBrand.watermark.enabled}
                     onChange={(e) =>
                       onUpdateBrand(selectedBrand.id, {
@@ -315,7 +373,7 @@ export const BrandsView: React.FC<BrandsViewProps> = ({
                         },
                       })
                     }
-                    className="rounded border-slate-300"
+                    className="rounded border-slate-300 disabled:opacity-60"
                   />
                   Apply Brand Logo Watermark on Bulk Export
                 </label>
@@ -326,6 +384,7 @@ export const BrandsView: React.FC<BrandsViewProps> = ({
                       Watermark Position
                     </label>
                     <select
+                      disabled={isConfigLocked}
                       value={selectedBrand.watermark.position}
                       onChange={(e) =>
                         onUpdateBrand(selectedBrand.id, {
@@ -335,7 +394,7 @@ export const BrandsView: React.FC<BrandsViewProps> = ({
                           },
                         })
                       }
-                      className="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded bg-white"
+                      className="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded bg-white disabled:bg-slate-100 disabled:cursor-not-allowed"
                     >
                       <option value="bottom-right">Bottom Right</option>
                       <option value="bottom-left">Bottom Left</option>
@@ -350,6 +409,7 @@ export const BrandsView: React.FC<BrandsViewProps> = ({
                     </label>
                     <input
                       type="range"
+                      disabled={isConfigLocked}
                       min={5}
                       max={35}
                       value={selectedBrand.watermark.scalePercent}
@@ -361,7 +421,7 @@ export const BrandsView: React.FC<BrandsViewProps> = ({
                           },
                         })
                       }
-                      className="w-full"
+                      className="w-full disabled:opacity-50"
                     />
                   </div>
                 </div>
@@ -372,6 +432,7 @@ export const BrandsView: React.FC<BrandsViewProps> = ({
                   </label>
                   <input
                     type="range"
+                    disabled={isConfigLocked}
                     min={10}
                     max={100}
                     value={Math.round(selectedBrand.watermark.opacity * 100)}
@@ -383,7 +444,7 @@ export const BrandsView: React.FC<BrandsViewProps> = ({
                         },
                       })
                     }
-                    className="w-full"
+                    className="w-full disabled:opacity-50"
                   />
                 </div>
               </div>
@@ -401,8 +462,10 @@ export const BrandsView: React.FC<BrandsViewProps> = ({
                 return (
                   <button
                     key={p.id}
+                    type="button"
+                    disabled={isConfigLocked}
                     onClick={() => toggleDefaultPreset(p.id)}
-                    className={`px-2.5 py-1 text-[11px] rounded-md border ${
+                    className={`px-2.5 py-1 text-[11px] rounded-md border disabled:opacity-60 disabled:cursor-not-allowed ${
                       checked
                         ? 'bg-slate-900 text-white border-slate-900'
                         : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'

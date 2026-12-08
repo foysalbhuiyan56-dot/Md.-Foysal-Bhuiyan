@@ -13,6 +13,141 @@ export interface WingVisualTheme {
   labelBn: string;
 }
 
+export const WING_THEMES: Record<string, { gradient: string; badge: string; border: string; text: string }> = {
+  // Official Master Wings
+  'AlluraVentures Global': {
+    gradient: 'from-[#0B132B] via-slate-900 to-[#D4AF37]',
+    badge: 'bg-[#0B132B] text-[#D4AF37]',
+    border: 'border-amber-400',
+    text: 'text-[#0B132B]',
+  },
+  'AlluraCart': {
+    gradient: 'from-[#0B132B] via-[#FF7F00] to-[#FFD700]',
+    badge: 'bg-[#FF7F00] text-white',
+    border: 'border-orange-400',
+    text: 'text-[#FF7F00]',
+  },
+  'Alluracartbd': {
+    gradient: 'from-[#065F46] via-[#DC2626] to-[#FF7F00]',
+    badge: 'bg-emerald-700 text-white',
+    border: 'border-emerald-400',
+    text: 'text-emerald-700',
+  },
+  'AlluraExpress': {
+    gradient: 'from-[#0B132B] via-red-600 to-amber-400',
+    badge: 'bg-red-600 text-white',
+    border: 'border-red-400',
+    text: 'text-red-600',
+  },
+  'AlluraBeautyCare': {
+    gradient: 'from-[#0B132B] via-pink-700 to-[#D4AF37]',
+    badge: 'bg-[#D4AF37] text-[#0B132B]',
+    border: 'border-amber-300',
+    text: 'text-[#D4AF37]',
+  },
+  'ELVYN': {
+    gradient: 'from-[#0B132B] via-[#1E293B] to-[#D4AF37]',
+    badge: 'bg-[#0B132B] text-[#D4AF37]',
+    border: 'border-[#D4AF37]',
+    text: 'text-[#B45309]',
+  },
+  'Pure Harvest BD': {
+    gradient: 'from-[#065F46] via-emerald-600 to-teal-500',
+    badge: 'bg-[#065F46] text-white',
+    border: 'border-emerald-400',
+    text: 'text-emerald-700',
+  },
+  'PureBD Food': {
+    gradient: 'from-[#065F46] via-amber-700 to-emerald-600',
+    badge: 'bg-emerald-800 text-amber-200',
+    border: 'border-amber-400',
+    text: 'text-emerald-800',
+  },
+  'NaturaVey': {
+    gradient: 'from-[#065F46] via-teal-600 to-cyan-600',
+    badge: 'bg-teal-700 text-white',
+    border: 'border-teal-400',
+    text: 'text-teal-700',
+  },
+  'Allura Publications': {
+    gradient: 'from-[#0B132B] via-slate-800 to-[#D4AF37]',
+    badge: 'bg-[#0B132B] text-[#D4AF37]',
+    border: 'border-amber-400',
+    text: 'text-[#0B132B]',
+  },
+  'AlluraFood': {
+    gradient: 'from-[#0B132B] via-orange-600 to-amber-500',
+    badge: 'bg-orange-600 text-white',
+    border: 'border-orange-400',
+    text: 'text-orange-600',
+  },
+  'Marketplace B2B Sales': {
+    gradient: 'from-[#0B132B] via-blue-900 to-[#D4AF37]',
+    badge: 'bg-blue-800 text-amber-300',
+    border: 'border-blue-400',
+    text: 'text-blue-900',
+  },
+
+  // Legacy Studio Tabs
+  'Allura AI Hub': {
+    gradient: 'from-[#FF7F00] via-pink-600 to-purple-700',
+    badge: 'bg-[#FF7F00] text-white',
+    border: 'border-orange-400',
+    text: 'text-[#FF7F00]',
+  },
+  'Website Design Studio': {
+    gradient: 'from-blue-900 via-indigo-700 to-cyan-600',
+    badge: 'bg-indigo-700 text-white',
+    border: 'border-cyan-400',
+    text: 'text-indigo-700',
+  },
+  'Social Media Studio': {
+    gradient: 'from-rose-600 via-pink-600 to-fuchsia-600',
+    badge: 'bg-rose-600 text-white',
+    border: 'border-pink-400',
+    text: 'text-rose-600',
+  },
+  'Branding & Corporate': {
+    gradient: 'from-slate-900 via-slate-800 to-amber-600',
+    badge: 'bg-slate-900 text-amber-400',
+    border: 'border-amber-500',
+    text: 'text-slate-900',
+  },
+  'Product Image Studio': {
+    gradient: 'from-[#FF8C00] via-amber-500 to-orange-600',
+    badge: 'bg-[#FF8C00] text-white',
+    border: 'border-amber-400',
+    text: 'text-[#FF8C00]',
+  },
+  'Template Library (800+)': {
+    gradient: 'from-emerald-700 via-teal-600 to-cyan-700',
+    badge: 'bg-emerald-700 text-white',
+    border: 'border-emerald-400',
+    text: 'text-emerald-700',
+  },
+  'Background Library': {
+    gradient: 'from-slate-700 via-purple-700 to-violet-600',
+    badge: 'bg-violet-700 text-white',
+    border: 'border-violet-400',
+    text: 'text-violet-700',
+  },
+  'Brand Asset Library': {
+    gradient: 'from-rose-800 via-red-700 to-amber-600',
+    badge: 'bg-rose-800 text-white',
+    border: 'border-rose-400',
+    text: 'text-rose-800',
+  },
+  'Google Image Search Gallery': {
+    gradient: 'from-sky-700 via-blue-600 to-cyan-500',
+    badge: 'bg-sky-600 text-white',
+    border: 'border-sky-400',
+    text: 'text-sky-700',
+  },
+};
+
+export const getWingTheme = (wing: string) =>
+  WING_THEMES[wing] || WING_THEMES['AlluraCart'] || WING_THEMES['Allura AI Hub'];
+
 const ROYAL_BLUE_THEME: WingVisualTheme = {
   id: 'website',
   accentHex: '#1D4ED8',
@@ -145,6 +280,12 @@ export function getStudioWingTheme(wing: StudioWing): WingVisualTheme {
 
 export function getTabWingTheme(tab: NavigationTab): WingVisualTheme {
   switch (tab) {
+    case 'master-automation':
+      return RICH_AMBER_THEME;
+    case 'order-tracker':
+      return PLAY_EMERALD_THEME;
+    case 'whitelist-admin':
+      return DEEP_INDIGO_THEME;
     case 'website-studio':
       return ROYAL_BLUE_THEME;
     case 'social-studio':
@@ -156,6 +297,7 @@ export function getTabWingTheme(tab: NavigationTab): WingVisualTheme {
     case 'ai-tools':
       return OCEAN_TEAL_THEME;
     case 'access-studio':
+    case 'gmail-controller':
       return DEEP_INDIGO_THEME;
     case 'templates':
     case 'backgrounds':
@@ -165,6 +307,7 @@ export function getTabWingTheme(tab: NavigationTab): WingVisualTheme {
     case 'studio':
     case 'upload':
     case 'export':
+    case 'google-images':
       return PRODUCTION_CYAN_THEME;
     case 'qc':
     case 'approvals':

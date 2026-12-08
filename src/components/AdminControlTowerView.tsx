@@ -1,13 +1,17 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Activity,
+  Calendar,
   Check,
+  Clock,
   Copy,
   Download,
+  ExternalLink,
   Eye,
   EyeOff,
   Filter,
   FlaskConical,
+  Globe,
   KeyRound,
   Link2,
   Lock,
@@ -18,10 +22,12 @@ import {
   Save,
   Shield,
   ShieldAlert,
+  Tag,
   Trash2,
   UserCheck,
   UserPlus,
   Wrench,
+  Zap,
 } from 'lucide-react';
 import {
   ALL_CLICK_PERMISSION_KEYS,
@@ -29,6 +35,7 @@ import {
   AdminCustomFilter,
   AdminManagedUser,
   AppShareStatus,
+  AppVersionReleaseRecord,
   ClickPermissionKey,
   EnabledWorkspaceTools,
   STUDIO_SHARE_SEGMENTS,
@@ -52,16 +59,34 @@ import {
   fetchAdminOverview,
   fetchProtectedAdminBlob,
 } from '../utils/adminAuthClient';
-import { EmployeeRole, StudioWing, UILanguage } from '../types/studio';
+import { BackgroundPreset, BrandProfile, CustomDimensionPreset, DesignTemplate, EmployeeRole, StudioProjectRecord, StudioWing, UILanguage } from '../types/studio';
 import { GOOGLE_APPS_SCRIPT_CODE } from '../utils/teamSync';
 import { downloadAppSourceZip, downloadNetlifyReadyZip, triggerBlobDownload } from '../utils/exporter';
 import { LiveWingTelemetryPanel } from './LiveWingTelemetryPanel';
+import { SystemHealthPanel } from './SystemHealthPanel';
+import { WorkspaceSnapshot } from '../utils/systemResilience';
+import type { StudioDeepLinkTarget } from '../utils/studioSearchEngine';
+import {
+  loadVersionVault,
+  stampNewVersionRelease,
+  deleteVersionRecord,
+  sendDailySummaryReportToAdmin,
+  SUPER_ADMIN_NOTIFY_EMAIL,
+} from '../utils/versionVault';
+import { turboCanvasPool } from '../utils/turboEngine';
 
 interface AdminControlTowerViewProps {
   language: UILanguage;
   currentUser: SafeAuthUser;
   enabledTools: EnabledWorkspaceTools;
   customFilters: AdminCustomFilter[];
+  deepLink?: StudioDeepLinkTarget | null;
+  brands?: BrandProfile[];
+  customTemplates?: DesignTemplate[];
+  customBackgrounds?: BackgroundPreset[];
+  customDimensions?: CustomDimensionPreset[];
+  projects?: StudioProjectRecord[];
+  onRestoreSnapshot?: (snapshot: WorkspaceSnapshot) => void;
   onGlobalConfigSaved: (
     enabledTools: EnabledWorkspaceTools,
     customFilters: AdminCustomFilter[]
@@ -70,7 +95,7 @@ interface AdminControlTowerViewProps {
   onOpenCanvaSettings: () => void;
 }
 
-type AdminSectionTab = 'live' | 'users' | 'audit' | 'downloads' | 'system';
+type AdminSectionTab = 'live' | 'users' | 'audit' | 'versions' | 'downloads' | 'system' | 'safety';
 
 const ROLES: EmployeeRole[] = [
   'Administrator',
@@ -86,6 +111,13 @@ export const AdminControlTowerView: React.FC<AdminControlTowerViewProps> = ({
   currentUser,
   enabledTools: initialTools,
   customFilters: initialFilters,
+  deepLink = null,
+  brands = [],
+  customTemplates = [],
+  customBackgrounds = [],
+  customDimensions = [],
+  projects = [],
+  onRestoreSnapshot,
   onGlobalConfigSaved,
   onOpenSelfTestModal,
   onOpenCanvaSettings,
@@ -93,6 +125,22 @@ export const AdminControlTowerView: React.FC<AdminControlTowerViewProps> = ({
   const isSuperAdmin = isSuperAdminAccount(currentUser);
 
   const [section, setSection] = useState<AdminSectionTab>('live');
+
+  useEffect(() => {
+    if (!deepLink || deepLink.tab !== 'admin-control' || !deepLink.sector) return;
+    if (
+      deepLink.sector === 'live' ||
+      deepLink.sector === 'users' ||
+      deepLink.sector === 'audit' ||
+      deepLink.sector === 'versions' ||
+      deepLink.sector === 'downloads' ||
+      deepLink.sector === 'system' ||
+      deepLink.sector === 'safety' ||
+      deepLink.sector === 'health'
+    ) {
+      setSection(deepLink.sector === 'health' ? 'safety' : (deepLink.sector as AdminSectionTab));
+    }
+  }, [deepLink]);
   const [overview, setOverview] = useState<AdminOverviewResponse | null>(null);
   const [loading, setLoading] = useState(isSuperAdmin);
   const [notice, setNotice] = useState<string | null>(null);
@@ -120,7 +168,7 @@ export const AdminControlTowerView: React.FC<AdminControlTowerViewProps> = ({
   // Tools, Webhook & Filters draft
   const [userDirectorySearch, setUserDirectorySearch] = useState('');
   const [draftWebhook, setDraftWebhook] = useState('');
-  const [draftInbox, setDraftInbox] = useState(ADMIN_RELAY_INBOX_EMAIL);
+  const [draftInbox, setDraftInbox] = useState(isSuperAdmin ? ADMIN_RELAY_INBOX_EMAIL : '');
   const [draftCustomShareUrl, setDraftCustomShareUrl] = useState('');
   const [draftTools, setDraftTools] = useState<EnabledWorkspaceTools>(initialTools);
   const [draftFilters, setDraftFilters] = useState<AdminCustomFilter[]>(initialFilters);
@@ -150,6 +198,13 @@ export const AdminControlTowerView: React.FC<AdminControlTowerViewProps> = ({
   const [shareFilterStatus, setShareFilterStatus] = useState<'ALL' | AppShareStatus>('ALL');
   const [shareFilterSegment, setShareFilterSegment] = useState<string>('ALL');
   const [shareSearch, setShareSearch] = useState('');
+
+  // Version Vault state (Super-Admin foysalbhuiyan56@gmail.com exclusive)
+  const [versionList, setVersionList] = useState<AppVersionReleaseRecord[]>(() => loadVersionVault());
+  const [versionSearch, setVersionSearch] = useState('');
+  const [versionDateFilter, setVersionDateFilter] = useState('');
+  const [versionDayFilter, setVersionDayFilter] = useState('ALL');
+  const [stampingVersion, setStampingVersion] = useState(false);
 
   const configDirtyRef = useRef(false);
   const onGlobalConfigSavedRef = useRef(onGlobalConfigSaved);
@@ -220,8 +275,8 @@ export const AdminControlTowerView: React.FC<AdminControlTowerViewProps> = ({
               </h1>
               <p className="text-xs text-slate-600 mt-1">
                 {language === 'bn'
-                  ? `এই অ্যাপের কোড কপি, অ্যাপ শেয়ার, প্রজেক্ট ডিলিট, টুলস কানেক্ট/রিমুভ এবং ইউজার অ্যাক্সেস নিয়ন্ত্রণের সম্পূর্ণ অধিকার শুধুমাত্র সুপার-অ্যাডমিন (${ADMIN_RELAY_INBOX_EMAIL} Administration)-এর।`
-                  : `Only Administration (${ADMIN_RELAY_INBOX_EMAIL}) holds full rights to copy app code, share workspace invites, connect/remove tools, delete projects, or edit access rules.`}
+                  ? 'এই অ্যাপের কোড কপি, অ্যাপ শেয়ার, প্রজেক্ট ও উইং ডিলিট, টুলস কানেক্ট/রিমুভ এবং ইউজার অ্যাক্সেস নিয়ন্ত্রণের সম্পূর্ণ অধিকার শুধুমাত্র সুপার-অ্যাডমিনিস্ট্রেশনের।'
+                  : 'Only Super Administration holds full rights to copy app code, share workspace invites, connect/remove tools, delete wings/projects, or edit access rules.'}
               </p>
             </div>
           </div>
@@ -339,6 +394,86 @@ export const AdminControlTowerView: React.FC<AdminControlTowerViewProps> = ({
     return true;
   });
 
+  const handleStampVersion = async () => {
+    setStampingVersion(true);
+    try {
+      const { newRecord, allRecords } = stampNewVersionRelease();
+      setVersionList(allRecords);
+      setNotice(
+        language === 'bn'
+          ? `নতুন ভার্সন (${newRecord.versionTag}) রিলিজ স্ট্যাম্প ও ${SUPER_ADMIN_NOTIFY_EMAIL}-এ মেইল পাঠানো হয়েছে!`
+          : `Stamped new release ${newRecord.versionTag} and dispatched email to ${SUPER_ADMIN_NOTIFY_EMAIL}!`
+      );
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Version stamping failed.');
+    } finally {
+      setStampingVersion(false);
+    }
+  };
+
+  const [sendingDailyReport, setSendingDailyReport] = useState(false);
+
+  const handleSendDailyReport = async () => {
+    setSendingDailyReport(true);
+    setErrorMsg(null);
+    try {
+      const res = await sendDailySummaryReportToAdmin({
+        totalUsers: users.length,
+        pendingApprovals: totalPendingApprovals,
+        totalDownloads: downloads.length,
+        totalAuditLogs: auditLogs.length,
+      });
+      if (res.ok) {
+        setNotice(
+          language === 'bn'
+            ? `দৈনিক সামারি রিপোর্ট সফলভাবে ${SUPER_ADMIN_NOTIFY_EMAIL}-এ পাঠানো হয়েছে!`
+            : `Daily summary report successfully dispatched to ${SUPER_ADMIN_NOTIFY_EMAIL}!`
+        );
+      } else {
+        setErrorMsg(res.message);
+      }
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Failed to send daily report.');
+    } finally {
+      setSendingDailyReport(false);
+    }
+  };
+
+  const handleDeleteVersion = (id: string, tag: string) => {
+    if (
+      !window.confirm(
+        language === 'bn'
+          ? `আপনি কি সত্যিই পূর্বের ভার্সন "${tag}" ডিলিট করতে চান?`
+          : `Delete previous version record "${tag}"?`
+      )
+    ) {
+      return;
+    }
+    const updated = deleteVersionRecord(id);
+    setVersionList(updated);
+    setNotice(
+      language === 'bn'
+        ? `পূর্বের ভার্সন "${tag}" ডিলিট করা হয়েছে।`
+        : `Deleted previous version record "${tag}".`
+    );
+  };
+
+  const filteredVersions = versionList.filter((rec) => {
+    if (versionDateFilter && rec.dateStr !== versionDateFilter) return false;
+    if (
+      versionDayFilter !== 'ALL' &&
+      !rec.dayOfWeek.toLowerCase().includes(versionDayFilter.toLowerCase())
+    ) {
+      return false;
+    }
+    if (versionSearch.trim()) {
+      const q = versionSearch.toLowerCase();
+      const hay = `${rec.versionTag} ${rec.releaseTitle} ${rec.notes} ${rec.dateStr} ${rec.dayOfWeek}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+
   const devUrl = window.location.origin;
   const isCurrentlyDevHost = devUrl.includes('ais-dev-');
   const sharedUrl = isCurrentlyDevHost
@@ -424,6 +559,75 @@ export const AdminControlTowerView: React.FC<AdminControlTowerViewProps> = ({
         </div>
       </div>
 
+      {/* 3-PILLAR "123 APPLY" MASTER STATUS: WORLDWIDE STANDARDS + TURBO SPEED + ENTERPRISE SECURITY */}
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
+        {/* Pillar 1: Worldwide Standards & Exclusive Design */}
+        <div className="bg-gradient-to-br from-amber-500/10 via-yellow-500/5 to-amber-600/10 border border-amber-300/80 rounded-xl p-4 space-y-2 relative overflow-hidden">
+          <div className="flex items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1.5 text-xs font-bold text-amber-950">
+              <Globe className="w-4 h-4 text-amber-700" />
+              <span>{language === 'bn' ? '১. ওয়াল্ড ওয়াইড স্ট্যান্ডার্ড' : '1. Worldwide Standards'}</span>
+            </span>
+            <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-amber-700 text-white uppercase tracking-wider">
+              Certified
+            </span>
+          </div>
+          <p className="text-[11px] text-amber-900 leading-relaxed">
+            {language === 'bn'
+              ? 'আমাজন (2000×2000), শপিফাই হিরো (2048×1024), টিকটক শপ (1080×1920) ও গুগল মার্চেন্ট সেন্টারের জন্য আল্ট্রা-এইচডি স্ট্যান্ডার্ড সক্রিয়।'
+              : 'Certified presets for Amazon 2K, Shopify Hero, TikTok Shop 9:16, Google Shopping & Meta 4:5 real-estate.'}
+          </p>
+          <div className="flex items-center gap-2 text-[10px] text-amber-800 font-medium pt-0.5">
+            <span className="w-1.5 h-1.5 rounded-full bg-amber-600 animate-pulse" />
+            <span>{language === 'bn' ? '১২টি রয়্যাল উইংয়ে বিশ্বমানের কালার প্যালেট' : 'Royal Wing Color Combo Applied'}</span>
+          </div>
+        </div>
+
+        {/* Pillar 2: High-Speed Turbo Engine ($0 Free) */}
+        <div className="bg-gradient-to-br from-teal-500/10 via-emerald-500/5 to-teal-600/10 border border-teal-300/80 rounded-xl p-4 space-y-2 relative overflow-hidden">
+          <div className="flex items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1.5 text-xs font-bold text-teal-950">
+              <Zap className="w-4 h-4 text-teal-700" />
+              <span>{language === 'bn' ? '২. ক্লায়েন্ট টার্বো অটোমেশন' : '2. Turbo Speed Engine'}</span>
+            </span>
+            <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-teal-700 text-white uppercase tracking-wider">
+              $0 Cost
+            </span>
+          </div>
+          <p className="text-[11px] text-teal-900 leading-relaxed">
+            {language === 'bn'
+              ? 'হার্ডওয়্যার-এক্সিলারেটেড ক্যানভাস পুল ও মাল্টি-থ্রেডেড প্রসেসিং। কোনো ক্লাউড বিল ছাড়াই ডিভাইসেই আল্ট্রা-ফাস্ট প্রসেসিং সম্পন্ন হয়।'
+              : 'Hardware canvas pool & parallel Web Worker microtasks. Infinite speed scalability with zero cloud cost.'}
+          </p>
+          <div className="flex items-center gap-2 text-[10px] text-teal-800 font-medium pt-0.5">
+            <span className="w-1.5 h-1.5 rounded-full bg-teal-600 animate-pulse" />
+            <span>{language === 'bn' ? 'অফলাইন ও জিরো পেইড API গ্যারান্টি' : '100% Offline-Ready & Client-Side'}</span>
+          </div>
+        </div>
+
+        {/* Pillar 3: Enterprise Security Shield */}
+        <div className="bg-gradient-to-br from-indigo-500/10 via-blue-500/5 to-indigo-600/10 border border-indigo-300/80 rounded-xl p-4 space-y-2 relative overflow-hidden">
+          <div className="flex items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1.5 text-xs font-bold text-indigo-950">
+              <Shield className="w-4 h-4 text-indigo-700" />
+              <span>{language === 'bn' ? '৩. এন্টারপ্রাইজ সিকিউরিটি শিল্ড' : '3. Enterprise Security Shield'}</span>
+            </span>
+            <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-indigo-700 text-white uppercase tracking-wider">
+              Zero-Leak
+            </span>
+          </div>
+          <p className="text-[11px] text-indigo-900 leading-relaxed">
+            {language === 'bn'
+              ? `শুধুমাত্র ${SUPER_ADMIN_NOTIFY_EMAIL}-এর জন্য সংরক্ষিত। ২২টি ক্লিক-লেভেল লক, সাইলেন্ট ডাউনলোড ট্র্যাকিং ও ভার্সন ভল্ট সক্রিয়।`
+              : `Strict isolation for ${SUPER_ADMIN_NOTIFY_EMAIL}. 22 click locks, silent download relay & tamper-proof audit trail.`}
+          </p>
+          <div className="flex items-center gap-2 text-[10px] text-indigo-800 font-medium pt-0.5">
+            <span className="w-1.5 h-1.5 rounded-full bg-indigo-600 animate-pulse" />
+            <span>{language === 'bn' ? 'v12.5.0 ভার্সন ভল্টে সংরক্ষিত' : 'v12.5.0 Stamped in Version Vault'}</span>
+          </div>
+        </div>
+      </div>
+
       {totalPendingApprovals > 0 && (
         <div className="p-3.5 bg-amber-100 border border-amber-300 rounded-xl text-xs font-bold text-amber-950 flex flex-wrap items-center justify-between gap-2">
           <span>
@@ -458,8 +662,10 @@ export const AdminControlTowerView: React.FC<AdminControlTowerViewProps> = ({
           { id: 'live' as const, label: `Live Presence & Approvals (${totalPendingApprovals})` },
           { id: 'users' as const, label: `Users, Passwords & Click Access (${users.length})` },
           { id: 'audit' as const, label: `Activity Audit Logs (${auditLogs.length})` },
+          { id: 'versions' as const, label: `Version Vault & Releases (${versionList.length})` },
           { id: 'downloads' as const, label: `Download Vault -> ${draftInbox}` },
           { id: 'system' as const, label: 'Share Links, Code, Test, Filters & Tools' },
+          { id: 'safety' as const, label: '🛡️ System Resilience & Health' },
         ].map((t) => (
           <button
             key={t.id}
@@ -1049,6 +1255,395 @@ export const AdminControlTowerView: React.FC<AdminControlTowerViewProps> = ({
               </table>
             </div>
           )}
+        </div>
+      )}
+
+      {/* SECTION 3.5: EXCLUSIVE APP VERSION RELEASE VAULT & EMAIL REGISTRY (foysalbhuiyan56@gmail.com) */}
+      {section === 'versions' && (
+        <div className="space-y-6">
+          {/* Header Banner */}
+          <div className="bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 border border-indigo-800/40 rounded-2xl p-6 text-white shadow-xl">
+            <div className="flex flex-wrap items-start justify-between gap-4">
+              <div className="space-y-2 max-w-2xl">
+                <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-indigo-500/20 border border-indigo-400/30 text-indigo-200 text-xs font-semibold">
+                  <Tag className="w-3.5 h-3.5 text-indigo-300" />
+                  <span>{language === 'bn' ? 'অটোমেটেড অ্যাপ রিলিজ লিঙ্ক ও কোড ভল্ট' : 'App Version Release Vault & Link Registry'}</span>
+                </div>
+                <h2 className="text-xl font-bold tracking-tight text-white flex items-center gap-2">
+                  <span>{language === 'bn' ? 'অ্যাপের সর্বশেষ ও পূর্ববর্তী ভার্সন হিস্ট্রি' : 'Live & Previous App Version History'}</span>
+                </h2>
+                <p className="text-xs text-indigo-100/80 leading-relaxed">
+                  {language === 'bn'
+                    ? `প্রতিটি রিলিজের Admin Link, User Link, কোড ব্যাকআপ, দিন, তারিখ ও সময় ওয়াইজ স্বয়ংক্রিয়ভাবে সংরক্ষিত থাকে। নতুন আপডেট এলে নোটিফিকেশন মেইল যায় সরাসরি ${SUPER_ADMIN_NOTIFY_EMAIL}-এ। পূর্ববর্তী ভার্সন হিস্ট্রি ফিল্টার বা ডিলেট করা যাবে।`
+                    : `Every release is cataloged with Admin Link, User Link, exact Day, Date, Time, and Code ZIP. Stamping a new version automatically updates the vault and dispatches an alert exclusively to ${SUPER_ADMIN_NOTIFY_EMAIL}. Previous versions can be filtered, downloaded, or deleted.`}
+                </p>
+                <div className="flex flex-wrap items-center gap-2 pt-1">
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-500/20 border border-emerald-400/30 text-emerald-300 text-[11px] font-mono font-medium">
+                    <Mail className="w-3 h-3 text-emerald-400" />
+                    <span>{SUPER_ADMIN_NOTIFY_EMAIL} (Super Admin Only)</span>
+                  </span>
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-indigo-500/20 border border-indigo-400/30 text-indigo-200 text-[11px] font-mono">
+                    <Clock className="w-3 h-3 text-indigo-300" />
+                    <span>{language === 'bn' ? 'দিন ও সময় ওয়াইজ ট্র্যাকিং' : 'Day, Date & Time Stamped'}</span>
+                  </span>
+                </div>
+              </div>
+
+              {/* Action Buttons & Quick Stats */}
+              <div className="flex flex-col gap-2.5 sm:items-end">
+                <button
+                  type="button"
+                  onClick={handleStampVersion}
+                  disabled={stampingVersion}
+                  className="px-4 py-2.5 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white rounded-xl text-xs font-bold shadow-lg flex items-center gap-2 transition-all disabled:opacity-50"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${stampingVersion ? 'animate-spin' : ''}`} />
+                  <span>
+                    {stampingVersion
+                      ? (language === 'bn' ? 'স্ট্যাম্পিং হচ্ছে...' : 'Stamping & Sending...')
+                      : (language === 'bn'
+                          ? `নতুন ভার্সন স্ট্যাম্প করুন (+ মেইল ${SUPER_ADMIN_NOTIFY_EMAIL})`
+                          : `Stamp & Log New Version (+ Email)`)}
+                  </span>
+                </button>
+
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => void downloadAppSourceZip()}
+                    className="px-3 py-1.5 bg-white/10 hover:bg-white/20 border border-white/20 text-white rounded-lg text-[11px] font-medium flex items-center gap-1.5 transition-colors"
+                  >
+                    <Download className="w-3 h-3 text-indigo-300" />
+                    <span>{language === 'bn' ? 'ফুল কোড ZIP (A-Z)' : 'Full Code ZIP (A-Z)'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void downloadNetlifyReadyZip()}
+                    className="px-3 py-1.5 bg-white/10 hover:bg-white/20 border border-white/20 text-white rounded-lg text-[11px] font-medium flex items-center gap-1.5 transition-colors"
+                  >
+                    <Download className="w-3 h-3 text-teal-300" />
+                    <span>{language === 'bn' ? 'Netlify-রেডি ZIP' : 'Netlify Ready ZIP'}</span>
+                  </button>
+                </div>
+
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => void handleSendDailyReport()}
+                    disabled={sendingDailyReport}
+                    className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 border border-indigo-400/40 text-white rounded-lg text-[11px] font-medium flex items-center gap-1.5 transition-colors disabled:opacity-50"
+                  >
+                    <Mail className={`w-3 h-3 text-indigo-200 ${sendingDailyReport ? 'animate-bounce' : ''}`} />
+                    <span>
+                      {sendingDailyReport
+                        ? (language === 'bn' ? 'মেইল পাঠানো হচ্ছে...' : 'Sending Report...')
+                        : (language === 'bn' ? 'দৈনিক সামারি মেইল পাঠান' : 'Send Daily Summary Report')}
+                    </span>
+                  </button>
+                </div>
+
+                <div className="flex items-center gap-3 text-[11px] text-indigo-200/80 pt-1">
+                  <span>{language === 'bn' ? 'বর্তমান ভার্সন:' : 'Current Version:'} <strong className="text-white font-mono">{versionList[0]?.versionTag || 'v12.4.0'}</strong></span>
+                  <span>•</span>
+                  <span>{language === 'bn' ? 'মোট রিলিজ রেকর্ড:' : 'Total Releases:'} <strong className="text-white font-mono">{versionList.length}</strong></span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Filter Bar */}
+          <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
+                <Filter className="w-3.5 h-3.5 text-indigo-600" />
+                <span>{language === 'bn' ? 'রিলিজ হিস্ট্রি ফিল্টার' : 'Filter Release Records'}</span>
+              </span>
+              {(versionSearch || versionDateFilter || versionDayFilter !== 'ALL') && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setVersionSearch('');
+                    setVersionDateFilter('');
+                    setVersionDayFilter('ALL');
+                  }}
+                  className="text-[11px] text-indigo-600 hover:text-indigo-800 font-semibold"
+                >
+                  {language === 'bn' ? 'ফিল্টার রিসেট' : 'Reset Filters'}
+                </button>
+              )}
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              {/* Search text */}
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                  {language === 'bn' ? 'ভার্সন / কীওয়ার্ড সার্চ' : 'Search Tag, Title or Note'}
+                </label>
+                <input
+                  type="text"
+                  value={versionSearch}
+                  onChange={(e) => setVersionSearch(e.target.value)}
+                  placeholder={language === 'bn' ? 'যেমন: v12.4.0, Admin Link...' : 'e.g. v12.4.0, Admin Link, Wing...'}
+                  className="w-full px-3 py-1.5 text-xs border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                />
+              </div>
+
+              {/* Date Filter */}
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                  {language === 'bn' ? 'তারিখ ফিল্টার (Date Wise)' : 'Filter by Date'}
+                </label>
+                <input
+                  type="date"
+                  value={versionDateFilter}
+                  onChange={(e) => setVersionDateFilter(e.target.value)}
+                  className="w-full px-3 py-1.5 text-xs border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 font-mono"
+                />
+              </div>
+
+              {/* Day of Week Filter */}
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                  {language === 'bn' ? 'দিন ফিল্টার (Day of Week)' : 'Filter by Day of Week'}
+                </label>
+                <select
+                  value={versionDayFilter}
+                  onChange={(e) => setVersionDayFilter(e.target.value)}
+                  className="w-full px-3 py-1.5 text-xs border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                >
+                  <option value="ALL">{language === 'bn' ? 'সকল দিন (All Days)' : 'All Days'}</option>
+                  <option value="Sunday">{language === 'bn' ? 'Sunday (রবিবার)' : 'Sunday'}</option>
+                  <option value="Monday">{language === 'bn' ? 'Monday (সোমবার)' : 'Monday'}</option>
+                  <option value="Tuesday">{language === 'bn' ? 'Tuesday (মঙ্গলবার)' : 'Tuesday'}</option>
+                  <option value="Wednesday">{language === 'bn' ? 'Wednesday (বুধবার)' : 'Wednesday'}</option>
+                  <option value="Thursday">{language === 'bn' ? 'Thursday (বৃহস্পতিবার)' : 'Thursday'}</option>
+                  <option value="Friday">{language === 'bn' ? 'Friday (শুক্রবার)' : 'Friday'}</option>
+                  <option value="Saturday">{language === 'bn' ? 'Saturday (শনিবার)' : 'Saturday'}</option>
+                </select>
+              </div>
+            </div>
+          </div>
+
+          {/* Version Cards List */}
+          <div className="space-y-4">
+            {filteredVersions.length === 0 ? (
+              <div className="bg-white border border-slate-200 rounded-xl p-8 text-center text-xs text-slate-500">
+                {language === 'bn'
+                  ? 'কোন ভার্সন রেকর্ড পাওয়া যায়নি। ফিল্টার পরিবর্তন করুন।'
+                  : 'No version release records matched your search/filters.'}
+              </div>
+            ) : (
+              filteredVersions.map((rec) => (
+                <div
+                  key={rec.id}
+                  className={`bg-white border rounded-xl p-5 shadow-sm space-y-4 transition-all ${
+                    rec.isCurrent
+                      ? 'border-indigo-400 ring-2 ring-indigo-100 shadow-indigo-50/50'
+                      : 'border-slate-200 hover:border-slate-300'
+                  }`}
+                >
+                  {/* Top Header of Card */}
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div className="space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="px-2.5 py-0.5 rounded-md bg-indigo-900 text-white font-mono font-bold text-xs tracking-wider">
+                          {rec.versionTag}
+                        </span>
+                        {rec.isCurrent && (
+                          <span className="px-2 py-0.5 rounded-md bg-emerald-100 border border-emerald-300 text-emerald-800 font-bold text-[10px] tracking-wide uppercase flex items-center gap-1">
+                            <span className="w-1.5 h-1.5 rounded-full bg-emerald-600 animate-pulse" />
+                            {language === 'bn' ? 'সর্বশেষ অ্যাক্টিভ ভার্সন' : 'Current Active Release'}
+                          </span>
+                        )}
+                        <span className="text-xs font-semibold text-slate-900">
+                          {rec.releaseTitle}
+                        </span>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-600 pt-1">
+                        <span className="inline-flex items-center gap-1 font-mono text-slate-700 font-medium">
+                          <Calendar className="w-3.5 h-3.5 text-indigo-600" />
+                          <span>{rec.dateStr}</span>
+                        </span>
+                        <span className="inline-flex items-center gap-1 font-mono text-slate-700 font-medium">
+                          <Clock className="w-3.5 h-3.5 text-blue-600" />
+                          <span>{rec.dayOfWeek} · {rec.timeStr}</span>
+                        </span>
+                        <span className="inline-flex items-center gap-1 text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
+                          <Mail className="w-3 h-3 text-emerald-600" />
+                          <span>{language === 'bn' ? 'মেইল পাঠানো হয়েছে:' : 'Dispatched to:'} <strong>{rec.notifiedEmail}</strong></span>
+                        </span>
+                      </div>
+                    </div>
+
+                    {/* Delete button (only for non-current versions) */}
+                    <div className="flex items-center gap-2">
+                      {!rec.isCurrent && (
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteVersion(rec.id, rec.versionTag)}
+                          className="px-2.5 py-1 text-[11px] font-medium text-red-600 hover:text-red-800 bg-red-50 hover:bg-red-100 border border-red-200 rounded-lg flex items-center gap-1.5 transition-colors"
+                          title={language === 'bn' ? 'পূর্বের ভার্সন ডিলেট করুন' : 'Delete previous release record'}
+                        >
+                          <Trash2 className="w-3 h-3 text-red-500" />
+                          <span>{language === 'bn' ? 'ডিলেট পূর্বেরটি' : 'Delete Record'}</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Notes / Highlights */}
+                  {rec.notes && (
+                    <div className="p-3 bg-slate-50 border border-slate-200/80 rounded-lg text-xs text-slate-700 leading-relaxed">
+                      <span className="font-semibold text-slate-900 mr-1.5">
+                        {language === 'bn' ? 'রিলিজ নোট:' : 'Release Notes:'}
+                      </span>
+                      {rec.notes}
+                      <span className="ml-2 text-[10px] text-slate-500">({rec.wingCount} Wings Active)</span>
+                    </div>
+                  )}
+
+                  {/* Admin & User Links Grid */}
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5 pt-1">
+                    {/* Admin Link Box */}
+                    <div className="p-3.5 bg-gradient-to-br from-indigo-50/70 to-blue-50/50 border border-indigo-200 rounded-xl space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-bold text-indigo-950 flex items-center gap-1.5">
+                          <Shield className="w-3.5 h-3.5 text-indigo-700" />
+                          <span>{language === 'bn' ? 'অ্যাডমিন লিংক (Admin Link)' : 'Admin Portal Link'}</span>
+                        </span>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => copyText(`admin-${rec.id}`, rec.adminLink)}
+                            className="px-2 py-0.5 rounded text-[10px] font-semibold bg-white border border-indigo-200 text-indigo-700 hover:bg-indigo-50 flex items-center gap-1 shadow-xs"
+                          >
+                            {copiedKey === `admin-${rec.id}` ? (
+                              <>
+                                <Check className="w-3 h-3 text-emerald-600" />
+                                <span className="text-emerald-700">{language === 'bn' ? 'কপি হয়েছে' : 'Copied'}</span>
+                              </>
+                            ) : (
+                              <>
+                                <Copy className="w-3 h-3" />
+                                <span>{language === 'bn' ? 'কপি' : 'Copy'}</span>
+                              </>
+                            )}
+                          </button>
+                          <a
+                            href={rec.adminLink}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="p-1 rounded text-indigo-700 hover:bg-indigo-100"
+                            title="Open in new window"
+                          >
+                            <ExternalLink className="w-3.5 h-3.5" />
+                          </a>
+                        </div>
+                      </div>
+
+                      <div className="p-2 bg-white/90 border border-indigo-100 rounded-lg text-[11px] font-mono text-indigo-900 break-all select-all">
+                        {rec.adminLink}
+                      </div>
+
+                      {rec.sharedAdminLink && (
+                        <div className="text-[10px] text-indigo-700 flex items-center justify-between pt-0.5">
+                          <span className="truncate mr-2">Shared: <code className="font-mono">{rec.sharedAdminLink}</code></span>
+                          <button
+                            type="button"
+                            onClick={() => copyText(`sh-admin-${rec.id}`, rec.sharedAdminLink!)}
+                            className="underline text-indigo-800 hover:text-indigo-950 shrink-0 font-medium"
+                          >
+                            {copiedKey === `sh-admin-${rec.id}` ? '✓ Copied' : 'Copy Shared'}
+                          </button>
+                        </div>
+                      )}
+                    </div>
+
+                    {/* User Link Box */}
+                    <div className="p-3.5 bg-gradient-to-br from-emerald-50/70 to-teal-50/50 border border-emerald-200 rounded-xl space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-bold text-emerald-950 flex items-center gap-1.5">
+                          <Link2 className="w-3.5 h-3.5 text-emerald-700" />
+                          <span>{language === 'bn' ? 'ইউজার লিংক (User Link)' : 'User Portal Link'}</span>
+                        </span>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => copyText(`user-${rec.id}`, rec.userLink)}
+                            className="px-2 py-0.5 rounded text-[10px] font-semibold bg-white border border-emerald-200 text-emerald-700 hover:bg-emerald-50 flex items-center gap-1 shadow-xs"
+                          >
+                            {copiedKey === `user-${rec.id}` ? (
+                              <>
+                                <Check className="w-3 h-3 text-emerald-600" />
+                                <span className="text-emerald-700">{language === 'bn' ? 'কপি হয়েছে' : 'Copied'}</span>
+                              </>
+                            ) : (
+                              <>
+                                <Copy className="w-3 h-3" />
+                                <span>{language === 'bn' ? 'কপি' : 'Copy'}</span>
+                              </>
+                            )}
+                          </button>
+                          <a
+                            href={rec.userLink}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="p-1 rounded text-emerald-700 hover:bg-emerald-100"
+                            title="Open in new window"
+                          >
+                            <ExternalLink className="w-3.5 h-3.5" />
+                          </a>
+                        </div>
+                      </div>
+
+                      <div className="p-2 bg-white/90 border border-emerald-100 rounded-lg text-[11px] font-mono text-emerald-900 break-all select-all">
+                        {rec.userLink}
+                      </div>
+
+                      {rec.sharedUserLink && (
+                        <div className="text-[10px] text-emerald-700 flex items-center justify-between pt-0.5">
+                          <span className="truncate mr-2">Shared: <code className="font-mono">{rec.sharedUserLink}</code></span>
+                          <button
+                            type="button"
+                            onClick={() => copyText(`sh-user-${rec.id}`, rec.sharedUserLink!)}
+                            className="underline text-emerald-800 hover:text-emerald-950 shrink-0 font-medium"
+                          >
+                            {copiedKey === `sh-user-${rec.id}` ? '✓ Copied' : 'Copy Shared'}
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Code Downloads Bar */}
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100 text-[11px]">
+                    <div className="text-slate-500 flex items-center gap-1">
+                      <span>{language === 'bn' ? 'কোড ব্যাকআপ ও ডিপ্লয়মেন্ট:' : 'Code Backups & Export for this release:'}</span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => void downloadAppSourceZip()}
+                        className="px-2.5 py-1 rounded bg-slate-100 hover:bg-slate-200 text-slate-700 font-medium flex items-center gap-1"
+                      >
+                        <Download className="w-3 h-3" />
+                        <span>Source Code ZIP</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void downloadNetlifyReadyZip()}
+                        className="px-2.5 py-1 rounded bg-teal-50 hover:bg-teal-100 text-teal-800 border border-teal-200 font-medium flex items-center gap-1"
+                      >
+                        <Download className="w-3 h-3 text-teal-600" />
+                        <span>Netlify Ready ZIP</span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
         </div>
       )}
 
@@ -1927,6 +2522,20 @@ export const AdminControlTowerView: React.FC<AdminControlTowerViewProps> = ({
             </div>
           </div>
         </div>
+      )}
+
+      {/* SECTION 6: SYSTEM RESILIENCE, HEALTH & SAFETY SHIELD */}
+      {section === 'safety' && (
+        <SystemHealthPanel
+          language={language}
+          isSuperAdmin={isSuperAdmin}
+          brands={brands}
+          customTemplates={customTemplates}
+          customBackgrounds={customBackgrounds}
+          customDimensions={customDimensions}
+          projects={projects}
+          onRestoreSnapshot={onRestoreSnapshot}
+        />
       )}
     </div>
   );

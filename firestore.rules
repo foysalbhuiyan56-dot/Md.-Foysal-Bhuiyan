@@ -22,6 +22,17 @@ service cloud.firestore {
       return isSignedIn() && request.auth.token.email == 'foysalbhuiyan56@gmail.com';
     }
 
+    function isPreauthorizedTeamMember() {
+      return isSignedIn() && request.auth.token.email in [
+        'alluracart.foysalbhuiyan@gmail.com',
+        'alluracart.hasan@gmail.com',
+        'alluracart.kajoli@gmail.com',
+        'alluracart.kakoli@gmail.com',
+        'alluracart.ishan@gmail.com',
+        'alluracart.rabbi@gmail.com'
+      ];
+    }
+
     function isOwner(userId) {
       return isSignedIn() && request.auth.uid == userId;
     }
@@ -43,6 +54,14 @@ service cloud.firestore {
         && perms.get('action_upload', false) == false
         && perms.get('action_edit_design', false) == false
         && perms.get('action_download', false) == false;
+    }
+
+    function hasTeamWorkerPermissions(perms) {
+      return perms is map
+        && perms.get('action_delete_project', false) == false
+        && perms.get('action_copy_code_share', false) == false
+        && perms.get('tab_activity', false) == false
+        && perms.get('tab_settings', false) == false;
     }
 
     function hasSafeNonAdminPermissions(perms) {
@@ -91,7 +110,7 @@ service cloud.firestore {
         && data.isSuperAdmin is bool
         && data.status in ['active', 'pending', 'revoked']
         && data.clickPermissions is map
-        && (!('aiToolAccounts' in data) || (data.aiToolAccounts is map && data.aiToolAccounts.size() <= 300))
+        && (!('aiToolAccounts' in data) || (data.aiToolAccounts is map && data.aiToolAccounts.size() <= 3000))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp
         && (!('lastLoginAt' in data) || data.lastLoginAt is number);
@@ -208,6 +227,115 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
+    function isValidLivePresence(data) {
+      return data is map
+        && data.keys().hasAll([
+          'uid',
+          'identifier',
+          'displayName',
+          'role',
+          'isSuperAdmin',
+          'activeTab',
+          'activeWing',
+          'activeAction',
+          'activeBrandName',
+          'dateStr',
+          'lastSeenAt',
+          'uploadedItems',
+          'processedDone',
+          'qcPass',
+          'qcWarn',
+          'qcFail',
+          'pendingApprovals',
+          'projectsCount',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid',
+          'identifier',
+          'displayName',
+          'role',
+          'isSuperAdmin',
+          'activeTab',
+          'activeWing',
+          'activeAction',
+          'activeBrandName',
+          'dateStr',
+          'lastSeenAt',
+          'uploadedItems',
+          'processedDone',
+          'qcPass',
+          'qcWarn',
+          'qcFail',
+          'pendingApprovals',
+          'projectsCount',
+          'updatedAt'
+        ])
+        && isValidId(data.uid)
+        && data.identifier is string && data.identifier.size() >= 1 && data.identifier.size() <= 160
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
+        && data.role in ['Administrator', 'Designer', 'Editor', 'Reviewer', 'Approver', 'Viewer']
+        && data.isSuperAdmin is bool
+        && data.activeTab is string && data.activeTab.size() >= 1 && data.activeTab.size() <= 64
+        && data.activeWing is string && data.activeWing.size() >= 1 && data.activeWing.size() <= 64
+        && data.activeAction is string && data.activeAction.size() >= 1 && data.activeAction.size() <= 120
+        && data.activeBrandName is string && data.activeBrandName.size() >= 1 && data.activeBrandName.size() <= 80
+        && isValidDateStr(data.dateStr)
+        && data.lastSeenAt is number && data.lastSeenAt >= 0
+        && data.uploadedItems is number && data.uploadedItems >= 0
+        && data.processedDone is number && data.processedDone >= 0
+        && data.qcPass is number && data.qcPass >= 0
+        && data.qcWarn is number && data.qcWarn >= 0
+        && data.qcFail is number && data.qcFail >= 0
+        && data.pendingApprovals is number && data.pendingApprovals >= 0
+        && data.projectsCount is number && data.projectsCount >= 0
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidDownloadVaultEntry(data) {
+      return data is map
+        && data.keys().hasAll([
+          'id',
+          'ownerUid',
+          'identifier',
+          'displayName',
+          'isSuperAdmin',
+          'fileName',
+          'mimeType',
+          'fileSizeBytes',
+          'sourceTab',
+          'activeWing',
+          'timestamp',
+          'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'ownerUid',
+          'identifier',
+          'displayName',
+          'isSuperAdmin',
+          'fileName',
+          'mimeType',
+          'fileSizeBytes',
+          'sourceTab',
+          'activeWing',
+          'timestamp',
+          'createdAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.ownerUid)
+        && data.identifier is string && data.identifier.size() >= 1 && data.identifier.size() <= 160
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
+        && data.isSuperAdmin is bool
+        && data.fileName is string && data.fileName.size() >= 1 && data.fileName.size() <= 160
+        && data.mimeType is string && data.mimeType.size() >= 1 && data.mimeType.size() <= 80
+        && data.fileSizeBytes is number && data.fileSizeBytes >= 0
+        && data.sourceTab is string && data.sourceTab.size() >= 1 && data.sourceTab.size() <= 64
+        && data.activeWing is string && data.activeWing.size() >= 1 && data.activeWing.size() <= 80
+        && data.timestamp is number && data.timestamp >= 0
+        && data.createdAt is timestamp;
+    }
+
     match /users/{userId} {
       allow get: if isValidId(userId) && (isOwner(userId) || isSuperAdmin());
       allow list: if isSuperAdmin();
@@ -220,6 +348,13 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && (
           (isSuperAdmin() && incoming().isSuperAdmin == true && incoming().role == 'Administrator')
+          || (
+            isPreauthorizedTeamMember()
+            && incoming().isSuperAdmin == false
+            && incoming().role == 'Editor'
+            && incoming().status == 'active'
+            && hasTeamWorkerPermissions(incoming().clickPermissions)
+          )
           || (
             incoming().isSuperAdmin == false
             && incoming().role == 'Viewer'
@@ -239,6 +374,18 @@ service cloud.firestore {
             && incoming().isSuperAdmin == existing().isSuperAdmin
             && (incoming().isSuperAdmin == true || (incoming().role != 'Administrator' && hasSafeNonAdminPermissions(incoming().clickPermissions)))
             && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'phone', 'role', 'status', 'clickPermissions', 'aiToolAccounts', 'lastLoginAt', 'updatedAt'])
+          )
+          || (
+            isOwner(userId)
+            && isPreauthorizedTeamMember()
+            && existing().isSuperAdmin == false
+            && incoming().isSuperAdmin == false
+            && existing().status == 'active'
+            && incoming().status == 'active'
+            && incoming().email == existing().email
+            && incoming().role == 'Editor'
+            && hasTeamWorkerPermissions(incoming().clickPermissions)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'status', 'clickPermissions', 'lastLoginAt', 'updatedAt'])
           )
           || (
             isOwner(userId)
@@ -297,6 +444,40 @@ service cloud.firestore {
         && isValidId(logId)
         && isValidAuditLog(incoming())
         && incoming().id == logId
+        && incoming().ownerUid == request.auth.uid
+        && incoming().isSuperAdmin == isSuperAdmin()
+        && incoming().createdAt == request.time;
+      allow update, delete: if false;
+    }
+
+    match /livePresence/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isSuperAdmin());
+      allow list: if isSuperAdmin();
+      allow create: if isSignedIn()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidLivePresence(incoming())
+        && incoming().uid == request.auth.uid
+        && incoming().isSuperAdmin == isSuperAdmin()
+        && incoming().updatedAt == request.time;
+      allow update: if isSignedIn()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidLivePresence(incoming())
+        && incoming().uid == existing().uid
+        && incoming().uid == request.auth.uid
+        && incoming().isSuperAdmin == isSuperAdmin()
+        && incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    match /downloadVault/{downloadId} {
+      allow get: if isValidId(downloadId) && isSuperAdmin();
+      allow list: if isSuperAdmin();
+      allow create: if isSignedIn()
+        && isValidId(downloadId)
+        && isValidDownloadVaultEntry(incoming())
+        && incoming().id == downloadId
         && incoming().ownerUid == request.auth.uid
         && incoming().isSuperAdmin == isSuperAdmin()
         && incoming().createdAt == request.time;
