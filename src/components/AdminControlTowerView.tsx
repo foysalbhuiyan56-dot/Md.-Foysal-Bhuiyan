@@ -39,9 +39,11 @@ import {
   ClickPermissionKey,
   EnabledWorkspaceTools,
   STUDIO_SHARE_SEGMENTS,
+  STUDIO_WING_PERMISSION_CATALOG,
   SafeAuthUser,
   WORKSPACE_OWNER_NAME,
   buildDefaultClickPermissions,
+  buildLockedStaffClickPermissions,
   isSuperAdminAccount,
 } from '../types/admin';
 import {
@@ -158,6 +160,11 @@ export const AdminControlTowerView: React.FC<AdminControlTowerViewProps> = ({
   const [editingUserId, setEditingUserId] = useState<string | null>(null);
   const [draftPerms, setDraftPerms] = useState<Record<ClickPermissionKey, boolean> | null>(null);
   const [resetPassDrafts, setResetPassDrafts] = useState<Record<string, string>>({});
+  const [pendingApprovalRoles, setPendingApprovalRoles] = useState<Record<string, EmployeeRole>>({});
+  const [pendingApprovalPerms, setPendingApprovalPerms] = useState<
+    Record<string, Record<ClickPermissionKey, boolean>>
+  >({});
+  const [approvingUserId, setApprovingUserId] = useState<string | null>(null);
 
   // Audit filters
   const [includeAdminLogs, setIncludeAdminLogs] = useState(false);
@@ -182,12 +189,8 @@ export const AdminControlTowerView: React.FC<AdminControlTowerViewProps> = ({
   const [serverProbe, setServerProbe] = useState<Record<string, unknown> | null>(null);
   const [showAppsScriptCode, setShowAppsScriptCode] = useState(false);
 
-  // Segment-wise Wing App Share Link Generator & Status Log
-  const [shareLinkMode, setShareLinkMode] = useState<'live' | 'shared'>(() =>
-    typeof window !== 'undefined' && window.location.origin.includes('ais-pre-')
-      ? 'shared'
-      : 'live'
-  );
+  // Segment-wise Wing App Share Link Generator & Status Log (Default to Published ais-pre share URL)
+  const [shareLinkMode, setShareLinkMode] = useState<'live' | 'shared'>('shared');
   const [quickShareEmail, setQuickShareEmail] = useState('');
   const [shareSegment, setShareSegment] = useState<string>('full-studio');
   const [shareRecipientName, setShareRecipientName] = useState('');
@@ -743,60 +746,263 @@ export const AdminControlTowerView: React.FC<AdminControlTowerViewProps> = ({
           </div>
 
           <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-            <div className="px-5 py-4 border-b border-slate-200">
+            <div className="px-5 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
               <h2 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
                 <UserCheck className="w-4 h-4 text-amber-600" />
                 {language === 'bn'
-                  ? 'লগইন অনুমোদনের অপেক্ষায় থাকা রিকোয়েস্ট (Approve / Reject)'
-                  : 'Pending Access Requests (Approve or Revoke)'}
+                  ? 'লগইন ও উইং অনুমোদনের অপেক্ষায় থাকা রিকোয়েস্ট (১-ক্লিকে Approve / Reject)'
+                  : 'Pending Access Requests (1-Click Wing & Role Approval)'}
               </h2>
+              <span className="text-[11px] text-slate-500">
+                {language === 'bn'
+                  ? 'রোল ও নির্দিষ্ট উইং নির্বাচন করে ১-ক্লিকে অনুমোদন দিন'
+                  : 'Assign role and exact wings before clicking Approve'}
+              </span>
             </div>
             {pendingUsers.length === 0 ? (
               <div className="p-8 text-center text-xs text-slate-500">
-                No pending access requests right now. New staff who sign up with Email or Phone will appear here for your approval.
+                {language === 'bn'
+                  ? 'এই মুহূর্তে কোনো পেন্ডিং রিকোয়েস্ট নেই। কেউ ইনভাইট লিংক দিয়ে Google বা ইমেইল-পাসওয়ার্ড দিয়ে আবেদন করলে এখানে দেখা যাবে।'
+                  : 'No pending access requests right now. New users who request access via Google or Email/Phone will appear here for 1-click approval.'}
               </div>
             ) : (
-              <div className="divide-y divide-slate-100">
-                {pendingUsers.map((u) => (
-                  <div
-                    key={u.id}
-                    className="p-4 flex flex-wrap items-center justify-between gap-3 text-xs"
-                  >
-                    <div>
-                      <div className="font-semibold text-slate-900">
-                        {u.displayName} · <span className="font-mono">{u.email || u.phone}</span>
+              <div className="divide-y divide-slate-200">
+                {pendingUsers.map((u) => {
+                  const selectedRole: EmployeeRole = pendingApprovalRoles[u.id] || 'Editor';
+                  const buildInitialPermsForUser = (): Record<ClickPermissionKey, boolean> => {
+                    const base = buildLockedStaffClickPermissions();
+                    const reqWing = (u.requestedWing || '').trim().toLowerCase();
+                    if (reqWing === 'website-studio' || reqWing === 'website') {
+                      base.tab_wing_website = true;
+                      base.tab_studio = true;
+                      base.tab_upload = true;
+                      base.action_upload = true;
+                      base.action_edit_design = true;
+                    } else if (reqWing === 'social-studio' || reqWing === 'social') {
+                      base.tab_wing_social = true;
+                      base.tab_studio = true;
+                      base.tab_upload = true;
+                      base.action_upload = true;
+                      base.action_edit_design = true;
+                    } else if (reqWing === 'branding-studio' || reqWing === 'branding') {
+                      base.tab_wing_branding = true;
+                      base.tab_studio = true;
+                      base.tab_upload = true;
+                      base.action_upload = true;
+                      base.action_edit_design = true;
+                    } else if (reqWing === 'product-studio' || reqWing === 'product') {
+                      base.tab_wing_product = true;
+                      base.tab_studio = true;
+                      base.tab_upload = true;
+                      base.action_upload = true;
+                      base.action_edit_design = true;
+                    } else if (reqWing === 'bulk-generator') {
+                      base.tab_bulk = true;
+                      base.tab_upload = true;
+                      base.action_upload = true;
+                      base.action_edit_design = true;
+                    } else if (reqWing === 'studio') {
+                      base.tab_studio = true;
+                      base.tab_upload = true;
+                      base.action_upload = true;
+                      base.action_edit_design = true;
+                    } else if (reqWing === 'export') {
+                      base.tab_export = true;
+                      base.action_download = true;
+                    }
+                    return base;
+                  };
+                  const currentDraftPerms = pendingApprovalPerms[u.id] || buildInitialPermsForUser();
+                  const grantedCount = STUDIO_WING_PERMISSION_CATALOG.filter(
+                    (item) => currentDraftPerms[item.key]
+                  ).length;
+
+                  return (
+                    <div key={u.id} className="p-4 sm:p-5 space-y-3 text-xs">
+                      <div className="flex flex-wrap items-start justify-between gap-3">
+                        <div className="space-y-1 min-w-0">
+                          <div className="font-semibold text-slate-900">
+                            {u.displayName} · <span className="font-mono text-slate-700">{u.email || u.phone || u.identifier}</span>
+                          </div>
+                          <div className="text-[11px] text-slate-500 font-mono">
+                            Requested Wing: <span className="text-slate-800 font-semibold">{u.requestedWing || 'full-studio'}</span>
+                            {' · '}
+                            {new Date(u.createdAt).toLocaleString()}
+                            {u.adminVisiblePassword && u.adminVisiblePassword !== '[Google OAuth]'
+                              ? ` · Passcode: ${u.adminVisiblePassword}`
+                              : ' · Google Sign-In'}
+                          </div>
+                          {u.requestNote && (
+                            <div className="text-[11px] text-slate-700">
+                              Note: {u.requestNote}
+                            </div>
+                          )}
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2 shrink-0">
+                          <select
+                            value={selectedRole}
+                            onChange={(e) =>
+                              setPendingApprovalRoles((prev) => ({
+                                ...prev,
+                                [u.id]: e.target.value as EmployeeRole,
+                              }))
+                            }
+                            aria-label={`Assign role for ${u.displayName}`}
+                            className="px-2.5 py-1.5 text-xs font-medium bg-white border border-slate-300 rounded-lg"
+                          >
+                            {ROLES.filter((r) => r !== 'Administrator').map((r) => (
+                              <option key={r} value={r}>
+                                Role: {r}
+                              </option>
+                            ))}
+                          </select>
+
+                          <button
+                            type="button"
+                            disabled={approvingUserId === u.id}
+                            onClick={async () => {
+                              setApprovingUserId(u.id);
+                              setErrorMsg(null);
+                              try {
+                                await adminPatchUser(u.id, {
+                                  status: 'active',
+                                  role: selectedRole,
+                                  clickPermissions: currentDraftPerms,
+                                });
+                                setPendingApprovalPerms((prev) => {
+                                  const next = { ...prev };
+                                  delete next[u.id];
+                                  return next;
+                                });
+                                setPendingApprovalRoles((prev) => {
+                                  const next = { ...prev };
+                                  delete next[u.id];
+                                  return next;
+                                });
+                                setNotice(
+                                  language === 'bn'
+                                    ? `${u.displayName} (${u.identifier})-কে ${selectedRole} রোলে ${grantedCount}টি অনুমতির সাথে এপ্রুভ করা হয়েছে।`
+                                    : `Approved ${u.displayName} (${u.identifier}) as ${selectedRole} with ${grantedCount} assigned permissions.`
+                                );
+                                await loadOverview();
+                              } catch (err) {
+                                setErrorMsg(err instanceof Error ? err.message : 'Approval failed.');
+                              } finally {
+                                setApprovingUserId(null);
+                              }
+                            }}
+                            className="px-3.5 py-1.5 text-xs font-semibold text-white bg-emerald-700 rounded-lg hover:bg-emerald-800 disabled:opacity-50 whitespace-nowrap"
+                          >
+                            {approvingUserId === u.id
+                              ? language === 'bn'
+                                ? 'অনুমোদন হচ্ছে…'
+                                : 'Approving…'
+                              : language === 'bn'
+                              ? `এপ্রুভ করুন (${grantedCount}টি অনুমতি)`
+                              : `Approve & Grant (${grantedCount})`}
+                          </button>
+
+                          <button
+                            type="button"
+                            disabled={approvingUserId === u.id}
+                            onClick={async () => {
+                              setApprovingUserId(u.id);
+                              setErrorMsg(null);
+                              try {
+                                await adminPatchUser(u.id, { status: 'revoked' });
+                                setNotice(`Rejected access for ${u.identifier}.`);
+                                await loadOverview();
+                              } catch (err) {
+                                setErrorMsg(err instanceof Error ? err.message : 'Rejection failed.');
+                              } finally {
+                                setApprovingUserId(null);
+                              }
+                            }}
+                            className="px-3 py-1.5 text-xs font-medium text-red-700 bg-red-50 border border-red-200 rounded-lg hover:bg-red-100 disabled:opacity-50 whitespace-nowrap"
+                          >
+                            {language === 'bn' ? 'রিজেক্ট' : 'Reject'}
+                          </button>
+                        </div>
                       </div>
-                      <div className="text-slate-500 mt-0.5 font-mono">
-                        Passcode: {u.adminVisiblePassword} · Requested{' '}
-                        {new Date(u.createdAt).toLocaleString()}
+
+                      <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 space-y-2">
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                          <span className="font-semibold text-slate-700">
+                            {language === 'bn'
+                              ? 'কোন কোন উইং ও অ্যাকশন ব্যবহার করতে পারবে তা বাছুন:'
+                              : 'Select Specific Wings & Actions to Grant:'}
+                          </span>
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const allCreative = buildLockedStaffClickPermissions();
+                                allCreative.tab_wing_website = true;
+                                allCreative.tab_wing_social = true;
+                                allCreative.tab_wing_branding = true;
+                                allCreative.tab_wing_product = true;
+                                allCreative.tab_templates = true;
+                                allCreative.tab_backgrounds = true;
+                                allCreative.tab_brands = true;
+                                allCreative.tab_studio = true;
+                                allCreative.tab_upload = true;
+                                allCreative.action_upload = true;
+                                allCreative.action_edit_design = true;
+                                setPendingApprovalPerms((prev) => ({
+                                  ...prev,
+                                  [u.id]: allCreative,
+                                }));
+                              }}
+                              className="text-blue-700 font-medium hover:underline whitespace-nowrap"
+                            >
+                              {language === 'bn' ? 'সব ক্রিয়েটিভ উইং বাছুন' : 'All Creative Wings'}
+                            </button>
+                            <span className="text-slate-300">·</span>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setPendingApprovalPerms((prev) => ({
+                                  ...prev,
+                                  [u.id]: buildLockedStaffClickPermissions(),
+                                }))
+                              }
+                              className="text-slate-600 font-medium hover:underline whitespace-nowrap"
+                            >
+                              {language === 'bn' ? 'সব আনচেক' : 'Clear All'}
+                            </button>
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-1.5 text-[11px]">
+                          {STUDIO_WING_PERMISSION_CATALOG.map((item) => (
+                            <label
+                              key={item.key}
+                              className="flex items-center justify-between gap-2 px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 cursor-pointer"
+                            >
+                              <span className="truncate text-slate-800">
+                                {language === 'bn' ? item.labelBn : item.labelEn}
+                              </span>
+                              <input
+                                type="checkbox"
+                                checked={Boolean(currentDraftPerms[item.key])}
+                                onChange={(e) =>
+                                  setPendingApprovalPerms((prev) => ({
+                                    ...prev,
+                                    [u.id]: {
+                                      ...currentDraftPerms,
+                                      [item.key]: e.target.checked,
+                                    },
+                                  }))
+                                }
+                              />
+                            </label>
+                          ))}
+                        </div>
                       </div>
                     </div>
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          await adminPatchUser(u.id, { status: 'active' });
-                          setNotice(`Approved login access for ${u.identifier}.`);
-                          await loadOverview();
-                        }}
-                        className="px-3 py-1.5 text-xs font-semibold text-white bg-emerald-700 rounded-lg hover:bg-emerald-800"
-                      >
-                        Approve Access
-                      </button>
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          await adminPatchUser(u.id, { status: 'revoked' });
-                          setNotice(`Rejected/revoked access for ${u.identifier}.`);
-                          await loadOverview();
-                        }}
-                        className="px-3 py-1.5 text-xs font-medium text-red-700 bg-red-50 border border-red-200 rounded-lg hover:bg-red-100"
-                      >
-                        Reject
-                      </button>
-                    </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </div>
@@ -1816,10 +2022,65 @@ export const AdminControlTowerView: React.FC<AdminControlTowerViewProps> = ({
               </span>
             </div>
 
+            <div className="p-4 bg-emerald-50/70 border border-emerald-200 rounded-xl space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <div className="text-xs font-bold text-slate-900">
+                    {language === 'bn'
+                      ? 'টিম মেম্বারকে শেয়ার করার সরাসরি লিংক (Public User Invite Link)'
+                      : 'Primary Team Shareable Invite Link (Public User Portal)'}
+                  </div>
+                  <div className="font-mono text-[11px] text-emerald-950 break-all mt-0.5">
+                    {`${sharedUrl}/?portal=user&signin=1${quickEmailQuery}`}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    void copyText(
+                      'primary-user-invite',
+                      `${sharedUrl}/?portal=user&signin=1${quickEmailQuery}`
+                    )
+                  }
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-emerald-700 rounded-lg hover:bg-emerald-800 whitespace-nowrap"
+                >
+                  {copiedKey === 'primary-user-invite' ? (
+                    <Check className="w-3.5 h-3.5" />
+                  ) : (
+                    <Copy className="w-3.5 h-3.5" />
+                  )}
+                  {copiedKey === 'primary-user-invite'
+                    ? language === 'bn'
+                      ? 'কপি হয়েছে'
+                      : 'Copied'
+                    : language === 'bn'
+                    ? 'ইনভাইট লিংক কপি করুন'
+                    : 'Copy Invite Link'}
+                </button>
+              </div>
+              <div className="text-[11px] text-slate-700 leading-relaxed space-y-0.5 pt-1 border-t border-emerald-200/70">
+                <div>
+                  1. {language === 'bn'
+                    ? 'সবসময় উপরের "ais-pre-..." লিংকটি শেয়ার করুন (কখনো ai.studio/apps/... বা ais-dev-... লিংক পাঠাবেন না)।'
+                    : 'Always share this "ais-pre-..." URL (never ai.studio/apps/... or ais-dev-...).'}
+                </div>
+                <div>
+                  2. {language === 'bn'
+                    ? 'লিংক পাওয়া ব্যক্তিকে ব্রাউজারের উপরের Address Bar-এ সরাসরি পেস্ট করে ওপেন করতে বলুন (Google Search বক্সে নয়)।'
+                    : 'Instruct recipients to paste it directly in the browser Address Bar (not Google Search).'}
+                </div>
+                <div>
+                  3. {language === 'bn'
+                    ? 'প্রথমবার লিংক কাজ না করলে Google AI Studio-র উপরের Share বাটন থেকে অ্যাপটি Publish ও নির্ধারিত ইমেইল / "Anyone with the link" চালু করুন।'
+                    : 'Ensure AI Studio Share settings grant access to intended Google accounts or "Anyone with the link".'}
+                </div>
+              </div>
+            </div>
+
             <div className="p-3.5 bg-blue-50/70 border border-blue-200 rounded-lg space-y-2.5">
               <div className="text-[11px] text-blue-950 leading-relaxed">
                 {language === 'bn'
-                  ? 'নোট: বর্তমান AI Studio প্রিভিউ লিংক (.run.app) অক্ষত ও সচল থাকবে, যেন কোনো অ্যাক্টিভিটি বা ডেটা না হারায়। আর আপনি চাইলে নিচে নিজস্ব ডোমেইন (যেমন https://alluraventuresglobal.com) সেট করে এবং Netlify/ZIP গাইড ফলো করে একই অ্যাপ কাস্টম ডোমেইনে শেয়ার করতে পারবেন।'
+                  ? 'নোট: বর্তমান AI Studio প্রিভিউ লিংক (.run.app) অক্ষত ও সচল থাকবে, যেন কোনো অ্যাক্টিভিটি বা ডেটা না হারায়। আর আপনি চাইলে নিচে নিজস্ব ডোমেইন (যেমন https://alluraventuresglobal.com) সেট করে একই অ্যাপ কাস্টম ডোমেইনে শেয়ার করতে পারবেন।'
                   : 'Your live AI Studio Run URL remains permanently preserved with all activity & sessions intact. Enter your own custom domain below (e.g. https://alluraventuresglobal.com) to generate branded share links for Netlify/Cloudflare deployments.'}
               </div>
               <div className="flex flex-wrap items-center gap-2">
@@ -1846,21 +2107,10 @@ export const AdminControlTowerView: React.FC<AdminControlTowerViewProps> = ({
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="font-sans font-semibold text-slate-800">
                     {language === 'bn'
-                      ? 'নতুন ট্যাবে ওপেন / শেয়ারের জন্য লিংক মোড বেছে নিন:'
-                      : 'Choose Base URL Mode for New Tab / Sharing:'}
+                      ? 'লিংক মোড বেছে নিন:'
+                      : 'Choose Base URL Mode:'}
                   </span>
                   <div className="inline-flex rounded-lg border border-slate-300 overflow-hidden font-sans">
-                    <button
-                      type="button"
-                      onClick={() => setShareLinkMode('live')}
-                      className={`px-2.5 py-1 text-[11px] font-semibold ${
-                        shareLinkMode === 'live'
-                          ? 'bg-emerald-600 text-white'
-                          : 'bg-white text-slate-700 hover:bg-slate-50'
-                      }`}
-                    >
-                      {language === 'bn' ? 'Live Dev (এখনই চালু)' : 'Live Dev (Instant)'}
-                    </button>
                     <button
                       type="button"
                       onClick={() => setShareLinkMode('shared')}
@@ -1872,15 +2122,21 @@ export const AdminControlTowerView: React.FC<AdminControlTowerViewProps> = ({
                     >
                       {language === 'bn' ? 'Published Share (ais-pre)' : 'Published Share (ais-pre)'}
                     </button>
+                    <button
+                      type="button"
+                      onClick={() => setShareLinkMode('live')}
+                      className={`px-2.5 py-1 text-[11px] font-semibold ${
+                        shareLinkMode === 'live'
+                          ? 'bg-emerald-600 text-white'
+                          : 'bg-white text-slate-700 hover:bg-slate-50'
+                      }`}
+                    >
+                      {language === 'bn' ? 'Live Dev (অ্যাডমিন টেস্ট)' : 'Live Dev (Admin Test)'}
+                    </button>
                   </div>
                 </div>
-                <div className="truncate">Live Dev URL: {devUrl}</div>
                 <div className="truncate">Published Share URL: {sharedUrl}</div>
-              </div>
-              <div className="text-[11px] text-amber-900 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 leading-relaxed">
-                {language === 'bn'
-                  ? 'গুরুত্বপূর্ণ: Published Share (ais-pre-...) লিংক নতুন ট্যাবে তখনই ওপেন হবে যখন Google AI Studio-র ওপরের Share / Publish বাটনে ক্লিক করে অ্যাপটি শেয়ার করা থাকবে; না হলে নতুন ট্যাবে "Error: Page not found" দেখাবে। পাবলিশ না করা পর্যন্ত নতুন ট্যাবে চেক করতে Live Dev (ais-dev-...) লিংক ব্যবহার করুন।'
-                  : 'Note: The Published Share URL (ais-pre-...) returns "Error: Page not found" until you click Share / Publish in Google AI Studio. Use the Live Dev URL (ais-dev-...) to test in a new tab immediately.'}
+                <div className="truncate">Live Dev URL: {devUrl}</div>
               </div>
               <div className="flex flex-wrap items-center gap-2 pt-1">
                 <input

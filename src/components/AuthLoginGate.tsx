@@ -34,7 +34,6 @@ import {
   resetPasswordApi,
 } from '../utils/adminAuthClient';
 import { UILanguage } from '../types/studio';
-import { superAdminWhitelist } from '../utils/superAdminWhitelist';
 import { InteractiveDemoPptModal } from './InteractiveDemoPptModal';
 
 interface BeforeInstallPromptEvent extends Event {
@@ -96,6 +95,8 @@ export const AuthLoginGate: React.FC<AuthLoginGateProps> = ({
   const [displayName, setDisplayName] = useState('');
   const [regEmail, setRegEmail] = useState(initialEmail);
   const [regPhone, setRegPhone] = useState('');
+  const [requestedWing, setRequestedWing] = useState(invitedWing || 'full-studio');
+  const [requestNote, setRequestNote] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [googleSigningIn, setGoogleSigningIn] = useState(false);
   const [showDemoPpt, setShowDemoPpt] = useState(false);
@@ -107,7 +108,7 @@ export const AuthLoginGate: React.FC<AuthLoginGateProps> = ({
   const [appInstalled, setAppInstalled] = useState(false);
 
   // Recovery codes returned immediately on first Admin setup
-  const [pendingSetupAuth, setPendingSetupAuth] = useState<{
+  const [pendingSetupAuth] = useState<{
     user: SafeAuthUser;
     enabledTools: EnabledWorkspaceTools;
     customFilters: AdminCustomFilter[];
@@ -187,18 +188,10 @@ export const AuthLoginGate: React.FC<AuthLoginGateProps> = ({
     setErrorMsg(null);
     setNoticeMsg(null);
     try {
-      const res = await loginUserWithGoogle();
-      const userEmail = (res.user.email || '').toLowerCase();
-      const check = superAdminWhitelist.isEmailWhitelisted(userEmail);
-      if (!check.allowed) {
-        await signOut(firebaseAuth);
-        setErrorMsg(
-          language === 'bn'
-            ? 'অ্যাক্সেস অনুমোদিত নয়! শুধুমাত্র সুপার অ্যাডমিন অনুমোদিত ২০-ইমেইল হোয়াইটলিস্টভুক্ত টিম মেম্বার প্রবেশ করতে পারবেন।'
-            : 'Access Denied: Only members on the Super Admin 20-Email Whitelist can access this hub.'
-        );
-        return;
-      }
+      const res = await loginUserWithGoogle({
+        requestedWing,
+        requestNote: requestNote.trim(),
+      });
       onAuthenticated({
         user: res.user,
         enabledTools: res.enabledTools,
@@ -223,16 +216,6 @@ export const AuthLoginGate: React.FC<AuthLoginGateProps> = ({
         password,
         portalMode: 'user',
       });
-      const userEmail = (res.user.email || identifier).toLowerCase();
-      const check = superAdminWhitelist.isEmailWhitelisted(userEmail);
-      if (!check.allowed) {
-        setErrorMsg(
-          language === 'bn'
-            ? 'অ্যাক্সেস অনুমোদিত নয়! আপনার ইমেইলটি সুপার অ্যাডমিন ২০-ইমেইল হোয়াইটলিস্টে নেই।'
-            : 'Access Denied: Your email is not on the Super Admin 20-Email Whitelist.'
-        );
-        return;
-      }
       onAuthenticated({
         user: res.user,
         enabledTools: res.enabledTools,
@@ -258,6 +241,8 @@ export const AuthLoginGate: React.FC<AuthLoginGateProps> = ({
         email: regEmail,
         phone: regPhone,
         password,
+        requestedWing,
+        requestNote: requestNote.trim(),
       });
       if (res.user) {
         onAuthenticated({
@@ -277,7 +262,7 @@ export const AuthLoginGate: React.FC<AuthLoginGateProps> = ({
       setNoticeMsg(res.message);
       setPassword('');
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Sign-up failed.');
+      setErrorMsg(err instanceof Error ? err.message : 'Access request failed.');
     } finally {
       setLoading(false);
     }
@@ -703,13 +688,66 @@ export const AuthLoginGate: React.FC<AuthLoginGateProps> = ({
                       )}
                       <div className="text-emerald-800">
                         {language === 'bn'
-                          ? 'আগে থেকে অ্যাকাউন্ট থাকলে লগইন করুন, অথবা প্রথমবার হলে "রেজিস্টার / সাইন-আপ"-এ গিয়ে প্রবেশ করুন।'
-                          : `Sign in with your password, or choose Instant Sign Up to enter and request your wing access.`}
+                          ? 'Google বা নাম-ইমেইল দিয়ে এক্সেস রিকোয়েস্ট পাঠান। অ্যাডমিন প্যানেল থেকে অ্যাপ্রুভ করলে অ্যাপ ব্যবহার করতে পারবেন।'
+                          : 'Send an access request with Google or Email/Phone. Once Admin approves, your assigned wings unlock.'}
                       </div>
                     </div>
                   )}
 
-                  {/* Universal Cross-Browser Firebase Google Sign-In (Works on any browser, mobile & static host) */}
+                  {/* Wing & Note selector so both Google and Registration requests attach requested wing */}
+                  <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl space-y-2 text-xs">
+                    <label className="block space-y-1">
+                      <span className="font-medium text-slate-700">
+                        {language === 'bn'
+                          ? 'কোন উইং-এর এক্সেস চান? (রিকোয়েস্ট করার আগে বাছুন)'
+                          : 'Requested Studio Wing (for Admin Approval)'}
+                      </span>
+                      <select
+                        value={requestedWing}
+                        onChange={(e) => setRequestedWing(e.target.value)}
+                        className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs focus:outline-none focus:ring-2 focus:ring-blue-600"
+                      >
+                        <option value="full-studio">
+                          {language === 'bn' ? 'সম্পূর্ণ স্টুডিও / সাধারণ' : 'Full Studio / General'}
+                        </option>
+                        <option value="website-studio">
+                          {language === 'bn' ? 'ওয়েবসাইট ডিজাইন উইং' : 'Website Design Wing'}
+                        </option>
+                        <option value="social-studio">
+                          {language === 'bn' ? 'সোশ্যাল মিডিয়া উইং' : 'Social Media Wing'}
+                        </option>
+                        <option value="branding-studio">
+                          {language === 'bn' ? 'ব্র্যান্ডিং ও কর্পোরেট উইং' : 'Branding & Corporate Wing'}
+                        </option>
+                        <option value="product-studio">
+                          {language === 'bn' ? 'প্রোডাক্ট ইমেজ স্টুডিও' : 'Product Image Studio'}
+                        </option>
+                        <option value="bulk-generator">
+                          {language === 'bn' ? 'বাল্ক ২০০০ জেনারেটর' : 'Bulk 2000 Generator'}
+                        </option>
+                        <option value="studio">
+                          {language === 'bn' ? 'কাস্টম ডিজাইন এডিটর' : 'Custom Design Editor'}
+                        </option>
+                        <option value="export">
+                          {language === 'bn' ? 'ডাউনলোড সেন্টার' : 'Download Center'}
+                        </option>
+                      </select>
+                    </label>
+                    <input
+                      type="text"
+                      value={requestNote}
+                      onChange={(e) => setRequestNote(e.target.value)}
+                      maxLength={200}
+                      placeholder={
+                        language === 'bn'
+                          ? 'কাজের নোট লিখুন (ঐচ্ছিক, যেমন: প্রোডাক্ট ব্যানার ডিজাইন)'
+                          : 'Optional role / work note for Admin'
+                      }
+                      className="w-full px-3 py-1.5 bg-white border border-slate-300 rounded-lg text-xs focus:outline-none focus:ring-2 focus:ring-blue-600"
+                    />
+                  </div>
+
+                  {/* Universal Cross-Browser Firebase Google Sign-In */}
                   <div className="space-y-2.5">
                     <button
                       type="button"
@@ -723,8 +761,8 @@ export const AuthLoginGate: React.FC<AuthLoginGateProps> = ({
                           ? 'Google সাইন-ইন চলছে…'
                           : 'Signing in with Google…'
                         : language === 'bn'
-                        ? 'Google দিয়ে দ্রুত প্রবেশ করুন (সকল ব্রাউজারে চলবে)'
-                        : 'Continue with Google (Works in Any Browser)'}
+                        ? 'Google দিয়ে সাইন-ইন / এক্সেস রিকোয়েস্ট পাঠান'
+                        : 'Continue with Google (Request / Sign In)'}
                     </button>
                     <div className="flex items-center gap-2 text-[10px] text-slate-400 uppercase tracking-wider">
                       <span className="h-px flex-1 bg-slate-200" />
@@ -838,8 +876,8 @@ export const AuthLoginGate: React.FC<AuthLoginGateProps> = ({
                     <form onSubmit={handleRegisterSubmit} className="space-y-3 text-xs">
                       <div className="p-2.5 bg-blue-50 border border-blue-200 rounded-lg text-[11px] text-blue-900">
                         {language === 'bn'
-                          ? 'নাম, Gmail/ফোন ও পাসওয়ার্ড দিয়ে সাথে সাথে প্রবেশ করুন। প্রবেশ করে সব সেকশন প্রিভিউ করতে পারবেন — তারপর আপনার কাজ অনুযায়ী এক্সেস রিকোয়েস্ট পাঠান।'
-                          : 'Sign up and enter immediately — preview all studio sections right away and submit an access request matching your work.'}
+                          ? 'নাম, ইমেইল/ফোন ও পাসওয়ার্ড দিয়ে এক্সেস রিকোয়েস্ট পাঠান। অ্যাডমিন আপনার অ্যাকাউন্ট অনুমোদন করলে তবেই অ্যাপে প্রবেশ করতে পারবেন।'
+                          : 'Submit your name, email/phone, and password to request access. Super-Admin must approve your request before you can enter.'}
                       </div>
                       <label className="block space-y-1">
                         <span className="font-medium text-slate-700">Your Name</span>
@@ -891,10 +929,12 @@ export const AuthLoginGate: React.FC<AuthLoginGateProps> = ({
                       >
                         <UserPlus className="w-4 h-4" />
                         {loading
-                          ? 'Activating Workspace…'
+                          ? language === 'bn'
+                            ? 'রিকোয়েস্ট পাঠানো হচ্ছে…'
+                            : 'Submitting Request…'
                           : language === 'bn'
-                          ? 'ইনস্ট্যান্ট সাইন-ইন ও প্রবেশ করুন'
-                          : 'Sign Up & Enter Workspace'}
+                          ? 'এক্সেস রিকোয়েস্ট পাঠান (অ্যাডমিন অনুমোদনের পর চালু হবে)'
+                          : 'Submit Access Request (Requires Admin Approval)'}
                       </button>
                     </form>
                   )}
@@ -963,8 +1003,8 @@ export const AuthLoginGate: React.FC<AuthLoginGateProps> = ({
                     >
                       <UserPlus className="w-3.5 h-3.5" />
                       {language === 'bn'
-                        ? 'নতুন অ্যাকাউন্ট তৈরি করে প্রবেশ করুন (Instant Sign Up)'
-                        : 'Create Password & Enter (Instant Sign Up)'}
+                        ? 'নতুন অ্যাকাউন্ট খুলে এক্সেস রিকোয়েস্ট পাঠান'
+                        : 'Create Account & Request Access'}
                     </button>
                   )}
                 </div>

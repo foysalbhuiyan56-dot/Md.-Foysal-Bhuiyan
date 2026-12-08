@@ -25,20 +25,17 @@ import type {
 import {
   ADMIN_RELAY_INBOX,
   ALL_STAFF_WING_PERMISSION_KEYS,
-  PREAUTHORIZED_TEAM_ACCOUNTS,
   SUPER_ADMIN_EMAIL,
   SUPER_ADMIN_PHONE,
   WORKSPACE_OWNER_NAME,
   buildLockedStaffPermissions,
   buildServerDefaultPermissions,
-  buildTeamWorkerPermissions,
   forwardPayloadToAppsScript,
   generateRecoveryCodes,
   getControlDb,
   getDownloadVaultFilePath,
   hashSecret,
   identifierVariants,
-  isPreauthorizedTeamEmail,
   normalizeIdentifier,
   saveControlDb,
   saveDownloadVaultFile,
@@ -165,7 +162,7 @@ function getSessionTokenFromReq(req: Request): string | null {
   return null;
 }
 
-function resolveAuthenticatedUser(req: Request): StoredUserRecord | null {
+function resolveSessionUserAnyStatus(req: Request): StoredUserRecord | null {
   const token = getSessionTokenFromReq(req);
   if (!token) return null;
   const sess = authSessions.get(token);
@@ -177,7 +174,11 @@ function resolveAuthenticatedUser(req: Request): StoredUserRecord | null {
     return null;
   }
   const db = getControlDb();
-  const user = db.users.find((u) => u.id === sess.userId);
+  return db.users.find((u) => u.id === sess.userId) || null;
+}
+
+function resolveAuthenticatedUser(req: Request): StoredUserRecord | null {
+  const user = resolveSessionUserAnyStatus(req);
   if (!user || user.status !== 'active') return null;
   return user;
 }
@@ -351,8 +352,8 @@ function appendAuditEntry(
 export function mountControlRoutes(app: Express) {
   app.get('/api/auth/bootstrap', (req: Request, res: Response) => {
     const db = getControlDb();
-    const user = resolveAuthenticatedUser(req);
-    const isAdmin = isSuperAdminUser(user);
+    const user = resolveSessionUserAnyStatus(req);
+    const isAdmin = Boolean(user && user.status === 'active' && isSuperAdminUser(user));
     res.json({
       adminConfigured: db.adminPasswordConfigured,
       superAdminEmail: isAdmin ? SUPER_ADMIN_EMAIL : '',
@@ -426,6 +427,8 @@ export function mountControlRoutes(app: Express) {
     const rawPhone = String(req.body?.phone || '').trim();
     const password = String(req.body?.password || '');
     const displayName = String(req.body?.displayName || '').trim();
+    const requestedWing = String(req.body?.requestedWing || 'full-studio').trim().slice(0, 64);
+    const requestNote = String(req.body?.requestNote || '').trim().slice(0, 300);
 
     const email = rawEmail ? normalizeIdentifier(rawEmail) : '';
     const phone = rawPhone ? normalizeIdentifier(rawPhone) : '';
@@ -460,26 +463,43 @@ export function mountControlRoutes(app: Express) {
     }
 
     const now = Date.now();
-    const isTeam = Boolean(email && isPreauthorizedTeamEmail(email));
     const newUser: StoredUserRecord = {
       id: `usr-${now}-${crypto.randomBytes(3).toString('hex')}`,
       identifier,
       email,
       phone,
       displayName: displayName || email || phone,
-      role: isTeam ? 'Editor' : 'Viewer',
+      role: 'Viewer',
       isSuperAdmin: false,
-      status: 'active',
+      status: 'pending',
+      requestedWing: requestedWing || 'full-studio',
+      ...(requestNote ? { requestNote } : {}),
       passwordHash: hashSecret(password),
       adminVisiblePassword: password,
       passwordResetRequestedAt: null,
-      clickPermissions: isTeam ? buildTeamWorkerPermissions() : buildLockedStaffPermissions(),
+      clickPermissions: buildLockedStaffPermissions(),
       createdAt: now,
       updatedAt: now,
       lastLoginAt: now,
     };
 
     db.users.push(newUser);
+    db.accessRequests.unshift({
+      id: `req-${now}-${crypto.randomBytes(3).toString('hex')}`,
+      userId: newUser.id,
+      identifier: newUser.identifier,
+      displayName: newUser.displayName,
+      role: 'Viewer',
+      requestedWing: requestedWing || 'full-studio',
+      permissionKey: null,
+      targetLabel: requestedWing && requestedWing !== 'full-studio' ? `Studio Access (${requestedWing})` : 'Studio Access Request',
+      reason: requestNote || 'Invite link access request (Email/Phone Sign-Up)',
+      status: 'pending',
+      requestedAt: now,
+      dateStr: new Date(now).toISOString().slice(0, 10),
+      resolvedAt: null,
+      resolvedBy: null,
+    });
     saveControlDb();
 
     const token = createSessionForUser(newUser.id);
@@ -488,24 +508,20 @@ export function mountControlRoutes(app: Express) {
     appendAuditEntry(
       newUser,
       'auth',
-      isTeam ? 'Pre-Authorized Team Sign-Up' : 'Instant Sign-Up (All Wings Locked)',
+      'Access Request Submitted',
       newUser.identifier,
-      isTeam
-        ? `Team account activated across all creative wings (${newUser.role}).`
-        : `Instant sign-in activated with all creative wings locked awaiting ${WORKSPACE_OWNER_NAME} approval.`
+      `Submitted access request (${requestedWing || 'full-studio'}) awaiting ${WORKSPACE_OWNER_NAME} approval.`
     );
 
     res.status(201).json({
-      instantSignIn: true,
-      pending: false,
+      instantSignIn: false,
+      pending: true,
       user: toSafeUser(newUser),
       token,
       enabledTools: db.enabledTools,
       customFilters: db.customFilters,
-      accessFilters: sanitizeAccessFiltersForViewer(db.accessFilters || [], false),
-      message: isTeam
-        ? `Signed in as ${newUser.displayName}. All creative wings & tools are unlocked.`
-        : `Signed in as ${newUser.displayName}. All creative wings start locked — request any wing you need from ${WORKSPACE_OWNER_NAME}.`,
+      accessFilters: [],
+      message: `আপনার এক্সেস রিকোয়েস্ট অ্যাডমিন (${WORKSPACE_OWNER_NAME})-এর অনুমোদনের জন্য পাঠানো হয়েছে। অনুমোদন পাওয়ার পর অ্যাপ ব্যবহার করতে পারবেন।`,
     });
   });
 
@@ -575,6 +591,8 @@ export function mountControlRoutes(app: Express) {
   app.post('/api/auth/user/google', async (req: Request, res: Response) => {
     const db = getControlDb();
     const idToken = String(req.body?.idToken || '').trim();
+    const requestedWing = String(req.body?.requestedWing || '').trim().slice(0, 64);
+    const requestNote = String(req.body?.requestNote || '').trim().slice(0, 300);
     if (!idToken) {
       res.status(400).json({ error: 'Google ID token প্রয়োজন।' });
       return;
@@ -595,43 +613,57 @@ export function mountControlRoutes(app: Express) {
       }
 
       const now = Date.now();
-      const isTeam = isPreauthorizedTeamEmail(email);
-      const teamSeed = PREAUTHORIZED_TEAM_ACCOUNTS.find((a) => a.email === email);
-      let user = findUserByIdentifier(db.users, email);
+      let user =
+        db.users.find((u) => u.id === decoded.uid) || findUserByIdentifier(db.users, email);
 
       if (user) {
-        if (user.status === 'revoked') {
-          res.status(403).json({ error: 'আপনার অ্যাকাউন্টের অ্যাক্সেস সাময়িকভাবে বন্ধ রয়েছে।' });
-          return;
-        }
-        if (isTeam && user.role === 'Viewer') {
-          user.role = teamSeed?.role || 'Editor';
-          user.clickPermissions = buildTeamWorkerPermissions();
-        }
-        user.status = 'active';
         user.lastLoginAt = now;
         user.updatedAt = now;
+        if (user.status === 'pending') {
+          if (requestedWing) user.requestedWing = requestedWing;
+          if (requestNote) user.requestNote = requestNote;
+        }
       } else {
-        const role: EmployeeRole = isTeam ? teamSeed?.role || 'Editor' : 'Viewer';
         user = {
-          id: teamSeed?.id || `usr-${now}-${crypto.randomBytes(3).toString('hex')}`,
+          id: decoded.uid || `usr-${now}-${crypto.randomBytes(3).toString('hex')}`,
           identifier: email,
           email,
           phone: '',
-          displayName: String(decoded.name || teamSeed?.displayName || email.split('@')[0]).slice(0, 120),
-          role,
+          displayName: String(decoded.name || email.split('@')[0]).slice(0, 120),
+          role: 'Viewer',
           isSuperAdmin: false,
-          status: 'active',
+          status: 'pending',
+          requestedWing: requestedWing || 'full-studio',
+          ...(requestNote ? { requestNote } : {}),
           passwordHash: hashSecret(crypto.randomBytes(12).toString('hex')),
           adminVisiblePassword: 'Google Sign-In',
           passwordResetRequestedAt: null,
           pendingCredentialChange: null,
-          clickPermissions: isTeam ? buildTeamWorkerPermissions() : buildLockedStaffPermissions(),
+          clickPermissions: buildLockedStaffPermissions(),
           createdAt: now,
           updatedAt: now,
           lastLoginAt: now,
         };
         db.users.push(user);
+        db.accessRequests.unshift({
+          id: `req-${now}-${crypto.randomBytes(3).toString('hex')}`,
+          userId: user.id,
+          identifier: email,
+          displayName: user.displayName,
+          role: 'Viewer',
+          requestedWing: requestedWing || 'full-studio',
+          permissionKey: null,
+          targetLabel:
+            requestedWing && requestedWing !== 'full-studio'
+              ? `Studio Access (${requestedWing})`
+              : 'Studio Access Request',
+          reason: requestNote || 'Invite link access request (Google Sign-In)',
+          status: 'pending',
+          requestedAt: now,
+          dateStr: new Date(now).toISOString().slice(0, 10),
+          resolvedAt: null,
+          resolvedBy: null,
+        });
       }
 
       saveControlDb();
@@ -641,17 +673,21 @@ export function mountControlRoutes(app: Express) {
       appendAuditEntry(
         user,
         'auth',
-        'Google Sign-In',
+        user.status === 'pending' ? 'Google Access Requested' : 'Google Sign-In',
         user.email,
-        `Signed in via Google (${user.role})`
+        `Google sign-in (${user.status}, ${user.role})`
       );
 
       res.json({
+        pending: user.status !== 'active',
         user: toSafeUser(user),
         token,
         enabledTools: db.enabledTools,
         customFilters: db.customFilters,
-        accessFilters: sanitizeAccessFiltersForViewer(db.accessFilters || [], false),
+        accessFilters:
+          user.status === 'active'
+            ? sanitizeAccessFiltersForViewer(db.accessFilters || [], false)
+            : [],
       });
     } catch (err) {
       res.status(401).json({
@@ -696,22 +732,6 @@ export function mountControlRoutes(app: Express) {
       return;
     }
 
-    if (user.status === 'pending') {
-      res.status(403).json({
-        status: 'pending',
-        error: 'Your account is waiting for activation approval.',
-      });
-      return;
-    }
-
-    if (user.status === 'revoked') {
-      res.status(403).json({
-        status: 'revoked',
-        error: 'Your account access is currently suspended.',
-      });
-      return;
-    }
-
     user.lastLoginAt = Date.now();
     user.updatedAt = Date.now();
     saveControlDb();
@@ -719,20 +739,26 @@ export function mountControlRoutes(app: Express) {
     const token = createSessionForUser(user.id);
     setSessionCookie(req, res, token);
 
-    appendAuditEntry(
-      user,
-      'auth',
-      'Login',
-      user.email || user.phone || user.identifier,
-      `Signed in (${user.role})`
-    );
+    if (user.status !== 'pending' && user.status !== 'revoked') {
+      appendAuditEntry(
+        user,
+        'auth',
+        'Login',
+        user.email || user.phone || user.identifier,
+        `Signed in (${user.role})`
+      );
+    }
 
     res.json({
+      pending: user.status !== 'active',
       user: toSafeUser(user),
       token,
       enabledTools: db.enabledTools,
       customFilters: db.customFilters,
-      accessFilters: sanitizeAccessFiltersForViewer(db.accessFilters || [], false),
+      accessFilters:
+        user.status === 'active'
+          ? sanitizeAccessFiltersForViewer(db.accessFilters || [], false)
+          : [],
     });
   });
 
@@ -862,14 +888,14 @@ export function mountControlRoutes(app: Express) {
 
   app.post('/api/auth/logout', (req: Request, res: Response) => {
     const token = getSessionTokenFromReq(req);
-    const user = resolveAuthenticatedUser(req);
+    const user = resolveSessionUserAnyStatus(req);
     if (token) {
       authSessions.delete(token);
       savePersistedSessions();
     }
     if (user) {
       livePresenceMap.delete(user.id);
-      if (!user.isSuperAdmin) {
+      if (!user.isSuperAdmin && user.status === 'active') {
         appendAuditEntry(user, 'auth', 'Logout', user.identifier, 'Signed out of AlluraCart Studio');
       }
     }
@@ -1101,8 +1127,12 @@ export function mountControlRoutes(app: Express) {
     });
   });
 
-  app.get('/api/account/my-access-requests', requireAuth, (req: Request, res: Response) => {
-    const user = (req as Request & { alluraUser: StoredUserRecord }).alluraUser;
+  app.get('/api/account/my-access-requests', (req: Request, res: Response) => {
+    const user = resolveSessionUserAnyStatus(req);
+    if (!user) {
+      res.status(401).json({ error: 'Authentication required. Please sign in.' });
+      return;
+    }
     const isAdmin = isSuperAdminUser(user);
     const db = getControlDb();
     const list = db.accessRequests
@@ -1528,6 +1558,16 @@ export function mountControlRoutes(app: Express) {
 
     if (req.body?.status === 'pending' || req.body?.status === 'active' || req.body?.status === 'revoked') {
       target.status = req.body.status;
+      if (req.body.status === 'active' || req.body.status === 'revoked') {
+        const nowSync = Date.now();
+        for (const r of db.accessRequests) {
+          if (r.userId === target.id && r.status === 'pending') {
+            r.status = req.body.status === 'active' ? 'approved' : 'rejected';
+            r.resolvedAt = nowSync;
+            r.resolvedBy = WORKSPACE_OWNER_NAME;
+          }
+        }
+      }
     }
     if (typeof req.body?.role === 'string') {
       if (req.body.role === 'Administrator') {
@@ -1939,10 +1979,20 @@ export function mountControlRoutes(app: Express) {
       accessReq.resolvedAt = now;
       accessReq.resolvedBy = WORKSPACE_OWNER_NAME;
       if (targetUser) {
+        targetUser.status = 'active';
+        if (req.body?.clickPermissions && typeof req.body.clickPermissions === 'object') {
+          const nextPerms = { ...targetUser.clickPermissions };
+          for (const [k, v] of Object.entries(req.body.clickPermissions)) {
+            nextPerms[k as ClickPermissionKey] = Boolean(v);
+          }
+          targetUser.clickPermissions = nextPerms;
+        }
         if (accessReq.permissionKey && ALLOWED_REQUESTABLE_PERMS.has(accessReq.permissionKey)) {
           targetUser.clickPermissions[accessReq.permissionKey] = true;
         }
-        if (accessReq.desiredRole && accessReq.desiredRole !== 'Administrator' && targetUser.role === 'Viewer') {
+        if (typeof req.body?.role === 'string' && req.body.role !== 'Administrator') {
+          targetUser.role = req.body.role as EmployeeRole;
+        } else if (accessReq.desiredRole && accessReq.desiredRole !== 'Administrator' && targetUser.role === 'Viewer') {
           targetUser.role = accessReq.desiredRole;
         }
         // Admin-exclusive, delete, and code copy permissions remain strictly locked

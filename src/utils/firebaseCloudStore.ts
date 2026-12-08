@@ -35,8 +35,7 @@ import {
   WORKSPACE_OWNER_NAME,
   WingAccessRequest,
   buildDefaultClickPermissions,
-  buildTeamWorkerClickPermissions,
-  isPreauthorizedTeamEmail,
+  buildLockedStaffClickPermissions,
 } from '../types/admin';
 import { EmployeeRole } from '../types/studio';
 
@@ -104,7 +103,11 @@ function docDataToSafeUser(uid: string, raw: Record<string, unknown>): SafeAuthU
   const email = String(raw.email || '').trim().toLowerCase();
   const isSuper = Boolean(raw.isSuperAdmin && email === SUPER_ADMIN_EMAIL_LOWER);
   const role = (raw.role as EmployeeRole) || (isSuper ? 'Administrator' : 'Viewer');
-  const defaultPerms = buildDefaultClickPermissions(role, isSuper);
+  const defaultPerms = isSuper
+    ? buildDefaultClickPermissions('Administrator', true)
+    : role === 'Viewer'
+    ? buildLockedStaffClickPermissions()
+    : buildDefaultClickPermissions(role, false);
   const storedPerms = (raw.clickPermissions || {}) as Partial<Record<ClickPermissionKey, boolean>>;
   const mergedPerms = { ...defaultPerms, ...storedPerms };
   if (!isSuper) {
@@ -122,7 +125,13 @@ function docDataToSafeUser(uid: string, raw: Record<string, unknown>): SafeAuthU
     displayName: String(raw.displayName || email || 'Team Member'),
     role: isSuper ? 'Administrator' : role === 'Administrator' ? 'Viewer' : role,
     isSuperAdmin: isSuper,
-    status: (raw.status as SafeAuthUser['status']) || 'active',
+    status: (raw.status as SafeAuthUser['status']) || (isSuper ? 'active' : 'pending'),
+    ...(typeof raw.requestedWing === 'string' && raw.requestedWing
+      ? { requestedWing: raw.requestedWing }
+      : {}),
+    ...(typeof raw.requestNote === 'string' && raw.requestNote
+      ? { requestNote: raw.requestNote }
+      : {}),
     clickPermissions: mergedPerms,
     aiToolAccounts: (raw.aiToolAccounts as Record<string, AiToolAccountBinding> | undefined) || {},
     createdAt: timestampToMs(raw.createdAt),
@@ -131,7 +140,11 @@ function docDataToSafeUser(uid: string, raw: Record<string, unknown>): SafeAuthU
 }
 
 export async function ensureFirestoreUserProfile(
-  fbUser: User
+  fbUser: User,
+  options?: {
+    requestedWing?: string;
+    requestNote?: string;
+  }
 ): Promise<{
   user: SafeAuthUser;
   enabledTools: EnabledWorkspaceTools;
@@ -141,9 +154,10 @@ export async function ensureFirestoreUserProfile(
   const uid = fbUser.uid;
   const email = (fbUser.email || '').trim().toLowerCase();
   const isSuper = Boolean(fbUser.emailVerified && email === SUPER_ADMIN_EMAIL_LOWER);
-  const isTeamMember = Boolean(!isSuper && fbUser.emailVerified && isPreauthorizedTeamEmail(email));
   const userPath = `users/${uid}`;
   const userRef = doc(firestoreDb, 'users', uid);
+  const cleanRequestedWing = (options?.requestedWing || '').trim().slice(0, 64);
+  const cleanRequestNote = (options?.requestNote || '').trim().slice(0, 300);
 
   let safeUser: SafeAuthUser;
 
@@ -152,37 +166,28 @@ export async function ensureFirestoreUserProfile(
     if (snap.exists()) {
       const data = snap.data() as Record<string, unknown>;
       safeUser = docDataToSafeUser(uid, data);
-      if (isTeamMember && safeUser.status !== 'revoked' && safeUser.role === 'Viewer') {
-        const teamPerms = buildTeamWorkerClickPermissions();
-        await updateDoc(userRef, {
-          role: 'Editor',
-          status: 'active',
-          clickPermissions: teamPerms,
-          lastLoginAt: Date.now(),
-          updatedAt: serverTimestamp(),
-        });
-        safeUser = {
-          ...safeUser,
-          role: 'Editor',
-          status: 'active',
-          clickPermissions: teamPerms,
-        };
-      } else {
-        await updateDoc(userRef, {
-          lastLoginAt: Date.now(),
-          updatedAt: serverTimestamp(),
-        });
+      const ownerPatch: Record<string, unknown> = {
+        lastLoginAt: Date.now(),
+        updatedAt: serverTimestamp(),
+      };
+      if (safeUser.status === 'pending') {
+        if (cleanRequestedWing) ownerPatch.requestedWing = cleanRequestedWing;
+        if (cleanRequestNote) ownerPatch.requestNote = cleanRequestNote;
+      }
+      await updateDoc(userRef, ownerPatch);
+      if (safeUser.status === 'pending') {
+        if (cleanRequestedWing) safeUser.requestedWing = cleanRequestedWing;
+        if (cleanRequestNote) safeUser.requestNote = cleanRequestNote;
       }
     } else {
-      const role: EmployeeRole = isSuper ? 'Administrator' : isTeamMember ? 'Editor' : 'Viewer';
+      const role: EmployeeRole = isSuper ? 'Administrator' : 'Viewer';
+      const initialStatus: SafeAuthUser['status'] = isSuper ? 'active' : 'pending';
       const clickPermissions = isSuper
         ? buildDefaultClickPermissions('Administrator', true)
-        : isTeamMember
-        ? buildTeamWorkerClickPermissions()
-        : buildDefaultClickPermissions('Viewer', false);
+        : buildLockedStaffClickPermissions();
       const displayName = (fbUser.displayName || email.split('@')[0] || 'Team Member').slice(0, 120);
       const nowMs = Date.now();
-      await setDoc(userRef, {
+      const docPayload: Record<string, unknown> = {
         uid,
         identifier: email || uid,
         email,
@@ -190,13 +195,18 @@ export async function ensureFirestoreUserProfile(
         displayName,
         role,
         isSuperAdmin: isSuper,
-        status: 'active',
+        status: initialStatus,
         clickPermissions,
         aiToolAccounts: {},
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
         lastLoginAt: nowMs,
-      });
+      };
+      if (!isSuper) {
+        docPayload.requestedWing = cleanRequestedWing || 'full-studio';
+        if (cleanRequestNote) docPayload.requestNote = cleanRequestNote;
+      }
+      await setDoc(userRef, docPayload);
       safeUser = {
         id: uid,
         identifier: email || uid,
@@ -205,12 +215,31 @@ export async function ensureFirestoreUserProfile(
         displayName,
         role,
         isSuperAdmin: isSuper,
-        status: 'active',
+        status: initialStatus,
+        ...(docPayload.requestedWing ? { requestedWing: String(docPayload.requestedWing) } : {}),
+        ...(cleanRequestNote ? { requestNote: cleanRequestNote } : {}),
         clickPermissions,
         aiToolAccounts: {},
         createdAt: nowMs,
         lastLoginAt: nowMs,
       };
+
+      if (!isSuper) {
+        try {
+          await submitAccessRequestToFirestore({
+            requestedWing: cleanRequestedWing || 'full-studio',
+            permissionKey: null,
+            targetLabel:
+              cleanRequestedWing && cleanRequestedWing !== 'full-studio'
+                ? `Studio Access (${cleanRequestedWing})`
+                : 'Studio Access Request',
+            reason: cleanRequestNote || 'Invite link access request (Google Sign-In)',
+            userFallback: safeUser,
+          });
+        } catch {
+          // non-fatal if access request write fails; user profile itself is pending
+        }
+      }
     }
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, userPath);
@@ -241,7 +270,10 @@ export async function ensureFirestoreUserProfile(
   return { user: safeUser, enabledTools, customFilters, customShareBaseUrl };
 }
 
-export async function signInGoogleWithFirestore(portalMode: PortalMode): Promise<{
+export async function signInGoogleWithFirestore(
+  portalMode: PortalMode,
+  options?: { requestedWing?: string; requestNote?: string }
+): Promise<{
   idToken: string;
   user: SafeAuthUser;
   enabledTools: EnabledWorkspaceTools;
@@ -282,12 +314,7 @@ export async function signInGoogleWithFirestore(portalMode: PortalMode): Promise
   }
 
   const idToken = await cred.user.getIdToken(true);
-  const profile = await ensureFirestoreUserProfile(cred.user);
-
-  if (profile.user.status === 'revoked') {
-    await signOut(firebaseAuth);
-    throw new Error('আপনার অ্যাকাউন্টের অ্যাক্সেস সাময়িকভাবে বন্ধ রয়েছে। অ্যাডমিনের সাথে যোগাযোগ করুন।');
-  }
+  const profile = await ensureFirestoreUserProfile(cred.user, options);
 
   return {
     idToken,
@@ -322,10 +349,6 @@ export async function restoreFirebaseSession(portalMode: PortalMode): Promise<{
 
   try {
     const profile = await ensureFirestoreUserProfile(current);
-    if (profile.user.status === 'revoked') {
-      await signOut(firebaseAuth);
-      return null;
-    }
     return {
       user: profile.user,
       enabledTools: profile.enabledTools,
@@ -778,7 +801,11 @@ export async function fetchAdminFirestoreSnapshot(): Promise<{
 
 export async function adminResolveRequestInFirestore(
   requestId: string,
-  decision: 'approve' | 'reject' | 'revoke'
+  decision: 'approve' | 'reject' | 'revoke',
+  overrides?: {
+    role?: EmployeeRole;
+    clickPermissions?: Record<ClickPermissionKey, boolean>;
+  }
 ): Promise<boolean> {
   const fbUser = firebaseAuth.currentUser;
   if (!isFirebaseSuperAdminUser(fbUser)) return false;
@@ -807,20 +834,40 @@ export async function adminResolveRequestInFirestore(
       if (userSnap.exists()) {
         const uRaw = userSnap.data() as Record<string, unknown>;
         if (!uRaw.isSuperAdmin) {
-          const perms = { ...((uRaw.clickPermissions as Record<ClickPermissionKey, boolean>) || buildDefaultClickPermissions('Viewer', false)) };
-          if (permKey && permKey !== 'action_delete_project' && permKey !== 'action_copy_code_share' && permKey !== 'tab_activity' && permKey !== 'tab_settings') {
+          const basePerms = {
+            ...((uRaw.clickPermissions as Record<ClickPermissionKey, boolean>) ||
+              buildLockedStaffClickPermissions()),
+          };
+          const perms = overrides?.clickPermissions
+            ? { ...basePerms, ...overrides.clickPermissions }
+            : basePerms;
+          if (
+            permKey &&
+            permKey !== 'action_delete_project' &&
+            permKey !== 'action_copy_code_share' &&
+            permKey !== 'tab_activity' &&
+            permKey !== 'tab_settings'
+          ) {
             perms[permKey] = decision === 'approve';
             if (decision === 'approve' && permKey.startsWith('tab_wing_')) {
               perms.action_upload = true;
               perms.action_edit_design = true;
             }
           }
-          const nextRole =
-            decision === 'approve' && desiredRole && desiredRole !== 'Administrator'
+          perms.action_delete_project = false;
+          perms.action_copy_code_share = false;
+          perms.tab_activity = false;
+          perms.tab_settings = false;
+
+          const chosenRole =
+            overrides?.role && overrides.role !== 'Administrator'
+              ? overrides.role
+              : decision === 'approve' && desiredRole && desiredRole !== 'Administrator'
               ? desiredRole
               : (uRaw.role as EmployeeRole) || 'Viewer';
           await updateDoc(userRef, {
-            role: nextRole === 'Administrator' ? 'Viewer' : nextRole,
+            ...(decision === 'approve' ? { status: 'active' } : {}),
+            role: chosenRole === 'Administrator' ? 'Viewer' : chosenRole,
             clickPermissions: perms,
             updatedAt: serverTimestamp(),
           });
@@ -867,6 +914,32 @@ export async function adminPatchUserInFirestore(
     }
 
     await updateDoc(userRef, updateBody);
+
+    if (patch.status === 'active' || patch.status === 'revoked') {
+      try {
+        const pendingQ = query(
+          collection(firestoreDb, 'accessRequests'),
+          where('ownerUid', '==', userId),
+          where('status', '==', 'pending'),
+          limit(20)
+        );
+        const pendingSnap = await getDocs(pendingQ);
+        const resolvedStatus = patch.status === 'active' ? 'approved' : 'rejected';
+        await Promise.all(
+          pendingSnap.docs.map((d) =>
+            updateDoc(d.ref, {
+              status: resolvedStatus,
+              resolvedAt: Date.now(),
+              resolvedBy: WORKSPACE_OWNER_NAME,
+              updatedAt: serverTimestamp(),
+            })
+          )
+        );
+      } catch {
+        // ignore non-fatal request cleanup failure
+      }
+    }
+
     const updatedSnap = await getDoc(userRef);
     if (!updatedSnap.exists()) return null;
     const safe = docDataToSafeUser(userId, updatedSnap.data() as Record<string, unknown>);

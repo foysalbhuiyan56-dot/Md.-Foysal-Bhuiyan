@@ -3,7 +3,7 @@
 ## 1. Data Invariants
 1. Only Firebase users with `request.auth != null && request.auth.token.email_verified == true` may access or mutate Firestore documents.
 2. Only `foysalbhuiyan56@gmail.com` (`email_verified == true`) satisfies `isSuperAdmin()`.
-3. A non-admin user can ONLY create their own `/users/{uid}` document with `role == 'Viewer'`, `isSuperAdmin == false`, `status == 'active'`, and `action_delete_project == false && action_copy_code_share == false && tab_activity == false && tab_settings == false`.
+3. A non-admin user can ONLY create their own `/users/{uid}` document with `role == 'Viewer'`, `isSuperAdmin == false`, `status == 'pending'`, and locked staff permissions (`action_delete_project == false && action_copy_code_share == false && tab_activity == false && tab_settings == false && action_upload == false && action_edit_design == false && action_download == false && tab_wing_website == false && tab_wing_social == false && tab_wing_branding == false && tab_wing_product == false`).
 4. A non-admin user can NEVER elevate `role`, `isSuperAdmin`, `status`, or `clickPermissions` on update (`affectedKeys().hasOnly(['displayName', 'phone', 'aiToolAccounts', 'lastLoginAt', 'updatedAt'])`).
 5. A non-admin user can ONLY create `/accessRequests/{requestId}` with `ownerUid == request.auth.uid`, `status == 'pending'`, `desiredRole != 'Administrator'`, and non-restricted `permissionKey`.
 6. Users can only list/read their own `/accessRequests` (`resource.data.ownerUid == request.auth.uid`); only Super-Admin can list all requests and update `status`.

@@ -125,6 +125,37 @@ export function buildTeamWorkerClickPermissions(): Record<ClickPermissionKey, bo
   };
 }
 
+export function buildLockedStaffClickPermissions(): Record<ClickPermissionKey, boolean> {
+  return {
+    tab_overview: true,
+    tab_upload: false,
+    tab_studio: false,
+    tab_wing_website: false,
+    tab_wing_social: false,
+    tab_wing_branding: false,
+    tab_wing_product: false,
+    tab_templates: false,
+    tab_backgrounds: false,
+    tab_brands: false,
+    tab_processing: false,
+    tab_bulk: false,
+    tab_qc: false,
+    tab_approval: false,
+    tab_export: false,
+    tab_projects: false,
+    tab_history: false,
+    tab_activity: false,
+    tab_settings: false,
+    action_upload: false,
+    action_edit_design: false,
+    action_duplicate_project_tpl: false,
+    action_delete_project: false,
+    action_download: false,
+    action_connect_tools: false,
+    action_copy_code_share: false,
+  };
+}
+
 export function buildDefaultClickPermissions(
   role: EmployeeRole,
   isSuperAdmin = false
@@ -225,6 +256,8 @@ export interface SafeAuthUser {
   role: EmployeeRole;
   isSuperAdmin: boolean;
   status: UserAccessStatus;
+  requestedWing?: string;
+  requestNote?: string;
   clickPermissions: Record<ClickPermissionKey, boolean>;
   aiToolAccounts?: Record<string, AiToolAccountBinding>;
   pendingCredentialChange?: CredentialChangeSummary | null;

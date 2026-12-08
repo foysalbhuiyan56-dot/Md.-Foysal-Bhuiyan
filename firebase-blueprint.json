@@ -54,6 +54,16 @@
           "type": "object",
           "description": "Map of bound Free AI tool IDs (up to 3,000 deduplicated domain tools) to handle metadata."
         },
+        "requestedWing": {
+          "type": "string",
+          "description": "Optional requested studio wing selected during invite link sign-up.",
+          "maxLength": 64
+        },
+        "requestNote": {
+          "type": "string",
+          "description": "Optional work role or access note submitted upon registration.",
+          "maxLength": 300
+        },
         "createdAt": {
           "type": "object",
           "description": "Server timestamp of profile creation."

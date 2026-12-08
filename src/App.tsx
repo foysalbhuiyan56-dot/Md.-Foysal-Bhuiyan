@@ -121,6 +121,7 @@ const WingStudioView = lazy(() =>
   }))
 );
 import { AuthLoginGate } from './components/AuthLoginGate';
+import { PendingApprovalGate } from './components/PendingApprovalGate';
 const SelfTestBenchmarkModal = lazy(() =>
   import('./components/SelfTestBenchmarkModal').then((m) => ({
     default: m.SelfTestBenchmarkModal,
@@ -656,6 +657,7 @@ export default function App() {
   const [adminConfigured, setAdminConfigured] = useState(true);
   const [adminInboxEmail, setAdminInboxEmail] = useState('');
   const [currentUser, setCurrentUser] = useState<SafeAuthUser | null>(null);
+  const [checkingApprovalStatus, setCheckingApprovalStatus] = useState(false);
   const [fbAuthUser, setFbAuthUser] = useState<FirebaseUser | null>(() => firebaseAuth.currentUser);
   const [fbAuthReady, setFbAuthReady] = useState(false);
   const [enabledTools, setEnabledTools] = useState<EnabledWorkspaceTools>({
@@ -923,23 +925,64 @@ export default function App() {
     []
   );
 
-  // Read-Only Preview Mode: signed-in users can view all non-admin sections, while operations tabs stay hidden
+  // Strict Admin-Approved Wing & Tab Governance: active non-admins only see & access wings explicitly assigned by Super-Admin
   const isTabAllowed = useCallback(
     (tabId: NavigationTab): boolean => {
       if (!currentUser) return false;
       if (isSuperAdminAccount(currentUser)) {
         return true;
       }
+      if (currentUser.status !== 'active') {
+        return false;
+      }
       if (
         tabId === 'activity' ||
         tabId === 'settings' ||
         tabId === 'admin-control' ||
-        tabId === 'whitelist-admin'
+        tabId === 'whitelist-admin' ||
+        tabId === 'gmail-controller'
       ) {
         return false;
       }
-      if (tabId === 'bulk-generator' && !enabledTools.bulk2000) return false;
-      return true;
+      if (tabId === 'overview') {
+        return currentUser.clickPermissions.tab_overview !== false;
+      }
+      if (tabId === 'access-studio') {
+        return true;
+      }
+      if (tabId === 'bulk-generator') {
+        return Boolean(enabledTools.bulk2000 && currentUser.clickPermissions.tab_bulk);
+      }
+      if (tabId === 'master-automation') {
+        return Boolean(
+          currentUser.clickPermissions.tab_wing_website ||
+            currentUser.clickPermissions.tab_wing_social ||
+            currentUser.clickPermissions.tab_wing_branding ||
+            currentUser.clickPermissions.tab_wing_product
+        );
+      }
+      if (tabId === 'ai-tools' || tabId === 'google-images') {
+        return Boolean(
+          currentUser.clickPermissions.action_edit_design ||
+            currentUser.clickPermissions.action_connect_tools ||
+            currentUser.clickPermissions.tab_studio ||
+            currentUser.clickPermissions.tab_wing_website ||
+            currentUser.clickPermissions.tab_wing_social ||
+            currentUser.clickPermissions.tab_wing_branding ||
+            currentUser.clickPermissions.tab_wing_product
+        );
+      }
+      if (tabId === 'order-tracker') {
+        return Boolean(
+          currentUser.clickPermissions.tab_approval ||
+            currentUser.clickPermissions.tab_projects
+        );
+      }
+      const permKey = TAB_TO_CLICK_PERM[tabId];
+      if (permKey) {
+        return Boolean(currentUser.clickPermissions[permKey]);
+      }
+      return false;
     },
     [currentUser, enabledTools.bulk2000]
   );
@@ -948,11 +991,13 @@ export default function App() {
     (tabId: NavigationTab): boolean => {
       if (!currentUser) return false;
       if (isSuperAdminAccount(currentUser)) return true;
+      if (currentUser.status !== 'active') return false;
       if (
         tabId === 'activity' ||
         tabId === 'settings' ||
         tabId === 'admin-control' ||
-        tabId === 'whitelist-admin'
+        tabId === 'whitelist-admin' ||
+        tabId === 'gmail-controller'
       ) {
         return false;
       }
@@ -992,23 +1037,18 @@ export default function App() {
     [currentUser, permissions.canUpload, permissions.canExportDownload, permissions.canEditDesign]
   );
 
-  // Immediately bounce non-admins away if URL deep-linked into any restricted operations view
+  // Immediately bounce active non-admins away if URL deep-linked into any unassigned or admin-only view
   useEffect(() => {
-    if (!currentUser || isSuperAdmin) return;
-    if (
-      activeTab === 'activity' ||
-      activeTab === 'settings' ||
-      activeTab === 'admin-control' ||
-      activeTab === 'whitelist-admin'
-    ) {
+    if (!currentUser || isSuperAdmin || currentUser.status !== 'active') return;
+    if (!isTabAllowed(activeTab)) {
       setActiveTab('overview');
       setBannerNotice(
         language === 'bn'
-          ? 'এই সেকশনটি আপনার অ্যাকাউন্টের জন্য প্রযোজ্য নয়।'
-          : 'This section is restricted for your account.'
+          ? 'এই সেকশনটি আপনার অ্যাকাউন্টের জন্য অনুমোদিত নয়। অনুমোদিত উইংগুলো বাম মেনুতে দেখুন।'
+          : 'This wing is not assigned to your account. Use your approved wings from the sidebar.'
       );
     }
-  }, [currentUser, isSuperAdmin, activeTab, language]);
+  }, [currentUser, isSuperAdmin, activeTab, isTabAllowed, language]);
 
   const allTemplates = useMemo(
     () => [...customTemplates, ...builtinTemplates],
@@ -1264,7 +1304,7 @@ export default function App() {
           await logoutAuth();
           if (!mounted) return;
           setCurrentUser(null);
-        } else if (!initialInvite.forceSignIn || Boolean(initialInvite.invitedEmail)) {
+        } else {
           setCurrentUser(boot.authenticatedUser);
           setActorName(boot.authenticatedUser.displayName);
           setCurrentRole(boot.authenticatedUser.role);
@@ -1310,12 +1350,14 @@ export default function App() {
             if (!mounted || !snap.exists()) return;
             const raw = snap.data() as Record<string, unknown>;
             const nextRole = (raw.role as EmployeeRole) || 'Viewer';
+            const safeNextRole: EmployeeRole = nextRole === 'Administrator' ? 'Viewer' : nextRole;
             const nextPerms = (raw.clickPermissions || {}) as Partial<Record<ClickPermissionKey, boolean>>;
+            setCurrentRole(safeNextRole);
             setCurrentUser((prev) => {
               if (!prev) return prev;
               return {
                 ...prev,
-                role: nextRole === 'Administrator' ? 'Viewer' : nextRole,
+                role: safeNextRole,
                 status: (raw.status as SafeAuthUser['status']) || prev.status,
                 clickPermissions: {
                   ...prev.clickPermissions,
@@ -1358,10 +1400,29 @@ export default function App() {
           }
         );
       }
+      let pollTimer: number | null = null;
+      if (!fbUid || fbUid !== currentUser.id) {
+        pollTimer = window.setInterval(() => {
+          void bootstrapAuthState({
+            skipOfflineFallback: true,
+            timeoutMs: 3500,
+            portalMode,
+          })
+            .then((boot) => {
+              if (!mounted || !boot.authenticatedUser) return;
+              setCurrentUser(boot.authenticatedUser);
+              setCurrentRole(boot.authenticatedUser.role);
+              setEnabledTools(boot.enabledTools);
+              setCustomFilters(boot.customFilters || []);
+            })
+            .catch(() => {});
+        }, 8000);
+      }
       return () => {
         mounted = false;
         unsubUser?.();
         unsubReqs?.();
+        if (pollTimer !== null) window.clearInterval(pollTimer);
       };
     }
 
@@ -3441,6 +3502,27 @@ export default function App() {
     'Operations',
   ];
 
+  const handleRefreshApprovalStatus = async () => {
+    setCheckingApprovalStatus(true);
+    try {
+      const boot = await bootstrapAuthState({
+        skipOfflineFallback: true,
+        timeoutMs: 4500,
+        portalMode,
+      });
+      if (boot.authenticatedUser) {
+        setCurrentUser(boot.authenticatedUser);
+        setActorName(boot.authenticatedUser.displayName);
+        setCurrentRole(boot.authenticatedUser.role);
+        setEnabledTools(boot.enabledTools);
+        setCustomFilters(boot.customFilters || []);
+        setAccessFilters(boot.accessFilters || []);
+      }
+    } finally {
+      setCheckingApprovalStatus(false);
+    }
+  };
+
   const handleSignOut = async () => {
     hydratedForUserIdRef.current = null;
     setShowAccountModal(false);
@@ -3493,6 +3575,19 @@ export default function App() {
           setCustomFilters(filters || []);
           setAccessFilters(nextAccessFilters || []);
         }}
+      />
+    );
+  }
+
+  if (!isSuperAdminAccount(currentUser) && currentUser.status !== 'active') {
+    return (
+      <PendingApprovalGate
+        language={language}
+        onChangeLanguage={setLanguage}
+        currentUser={currentUser}
+        onRefreshStatus={handleRefreshApprovalStatus}
+        onSignOut={handleSignOut}
+        checkingStatus={checkingApprovalStatus}
       />
     );
   }
@@ -3570,13 +3665,7 @@ export default function App() {
             const qTrim = sidebarSearchQuery.trim();
             const visibleItems = NAV_CONFIG.filter((n) => {
               if (n.group !== grp) return false;
-              const baseAllowed =
-                isSuperAdmin ||
-                (n.id !== 'activity' &&
-                  n.id !== 'settings' &&
-                  n.id !== 'admin-control' &&
-                  n.id !== 'whitelist-admin');
-              if (!baseAllowed) return false;
+              if (!isTabAllowed(n.id)) return false;
               if (!qTrim) return true;
               if (!canSearchAndWorkTab(n.id)) return false;
               const navCopy = NAV_LABELS[n.id];
@@ -3730,13 +3819,7 @@ export default function App() {
             />
             <nav className="flex-1 p-3 space-y-1">
               {NAV_CONFIG.filter((n) => {
-                const baseAllowed =
-                  isSuperAdmin ||
-                  (n.id !== 'activity' &&
-                    n.id !== 'settings' &&
-                    n.id !== 'admin-control' &&
-                    n.id !== 'whitelist-admin');
-                if (!baseAllowed) return false;
+                if (!isTabAllowed(n.id)) return false;
                 const qTrim = sidebarSearchQuery.trim();
                 if (!qTrim) return true;
                 if (!canSearchAndWorkTab(n.id)) return false;

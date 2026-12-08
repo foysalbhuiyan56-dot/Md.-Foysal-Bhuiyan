@@ -53,15 +53,14 @@ service cloud.firestore {
         && perms.get('tab_settings', false) == false
         && perms.get('action_upload', false) == false
         && perms.get('action_edit_design', false) == false
-        && perms.get('action_download', false) == false;
-    }
-
-    function hasTeamWorkerPermissions(perms) {
-      return perms is map
-        && perms.get('action_delete_project', false) == false
-        && perms.get('action_copy_code_share', false) == false
-        && perms.get('tab_activity', false) == false
-        && perms.get('tab_settings', false) == false;
+        && perms.get('action_download', false) == false
+        && perms.get('tab_wing_website', false) == false
+        && perms.get('tab_wing_social', false) == false
+        && perms.get('tab_wing_branding', false) == false
+        && perms.get('tab_wing_product', false) == false
+        && perms.get('tab_bulk', false) == false
+        && perms.get('tab_studio', false) == false
+        && perms.get('tab_upload', false) == false;
     }
 
     function hasSafeNonAdminPermissions(perms) {
@@ -97,6 +96,8 @@ service cloud.firestore {
           'status',
           'clickPermissions',
           'aiToolAccounts',
+          'requestedWing',
+          'requestNote',
           'createdAt',
           'updatedAt',
           'lastLoginAt'
@@ -111,6 +112,8 @@ service cloud.firestore {
         && data.status in ['active', 'pending', 'revoked']
         && data.clickPermissions is map
         && (!('aiToolAccounts' in data) || (data.aiToolAccounts is map && data.aiToolAccounts.size() <= 3000))
+        && (!('requestedWing' in data) || (data.requestedWing is string && data.requestedWing.size() <= 64))
+        && (!('requestNote' in data) || (data.requestNote is string && data.requestNote.size() <= 300))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp
         && (!('lastLoginAt' in data) || data.lastLoginAt is number);
@@ -349,16 +352,9 @@ service cloud.firestore {
         && (
           (isSuperAdmin() && incoming().isSuperAdmin == true && incoming().role == 'Administrator')
           || (
-            isPreauthorizedTeamMember()
-            && incoming().isSuperAdmin == false
-            && incoming().role == 'Editor'
-            && incoming().status == 'active'
-            && hasTeamWorkerPermissions(incoming().clickPermissions)
-          )
-          || (
             incoming().isSuperAdmin == false
             && incoming().role == 'Viewer'
-            && incoming().status == 'active'
+            && incoming().status == 'pending'
             && hasLockedStaffPermissions(incoming().clickPermissions)
           )
         );
@@ -373,19 +369,7 @@ service cloud.firestore {
             isSuperAdmin()
             && incoming().isSuperAdmin == existing().isSuperAdmin
             && (incoming().isSuperAdmin == true || (incoming().role != 'Administrator' && hasSafeNonAdminPermissions(incoming().clickPermissions)))
-            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'phone', 'role', 'status', 'clickPermissions', 'aiToolAccounts', 'lastLoginAt', 'updatedAt'])
-          )
-          || (
-            isOwner(userId)
-            && isPreauthorizedTeamMember()
-            && existing().isSuperAdmin == false
-            && incoming().isSuperAdmin == false
-            && existing().status == 'active'
-            && incoming().status == 'active'
-            && incoming().email == existing().email
-            && incoming().role == 'Editor'
-            && hasTeamWorkerPermissions(incoming().clickPermissions)
-            && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'status', 'clickPermissions', 'lastLoginAt', 'updatedAt'])
+            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'phone', 'role', 'status', 'clickPermissions', 'aiToolAccounts', 'requestedWing', 'requestNote', 'lastLoginAt', 'updatedAt'])
           )
           || (
             isOwner(userId)
@@ -394,7 +378,7 @@ service cloud.firestore {
             && incoming().isSuperAdmin == existing().isSuperAdmin
             && incoming().status == existing().status
             && incoming().clickPermissions == existing().clickPermissions
-            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'phone', 'aiToolAccounts', 'lastLoginAt', 'updatedAt'])
+            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'phone', 'aiToolAccounts', 'requestedWing', 'requestNote', 'lastLoginAt', 'updatedAt'])
           )
         );
       allow delete: if false;

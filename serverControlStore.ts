@@ -124,6 +124,8 @@ export interface StoredUserRecord {
   role: EmployeeRole;
   isSuperAdmin: boolean;
   status: 'pending' | 'active' | 'revoked';
+  requestedWing?: string;
+  requestNote?: string;
   passwordHash: string;
   adminVisiblePassword: string;
   passwordResetRequestedAt: number | null;
@@ -521,25 +523,6 @@ function createInitialDb(): StoredControlDatabase {
     lastLoginAt: null,
   };
 
-  const teamUsers: StoredUserRecord[] = PREAUTHORIZED_TEAM_ACCOUNTS.map((acct) => ({
-    id: acct.id,
-    identifier: acct.email,
-    email: acct.email,
-    phone: '',
-    displayName: acct.displayName,
-    role: acct.role,
-    isSuperAdmin: false,
-    status: 'active',
-    passwordHash: hashSecret(crypto.randomBytes(12).toString('hex')),
-    adminVisiblePassword: 'Google Sign-In',
-    passwordResetRequestedAt: null,
-    pendingCredentialChange: null,
-    clickPermissions: buildTeamWorkerPermissions(),
-    createdAt: now,
-    updatedAt: now,
-    lastLoginAt: null,
-  }));
-
   return {
     adminPasswordConfigured: true,
     adminRecoveryHashes: initialCodes.hashes,
@@ -588,7 +571,7 @@ function createInitialDb(): StoredControlDatabase {
     appShares: [],
     aiToolsFilterSeeded: true,
     studioAccessFilterSeeded: true,
-    users: [adminUser, ...teamUsers],
+    users: [adminUser],
     accessRequests: [],
     auditLogs: [],
     downloads: [],
@@ -661,40 +644,6 @@ export function getControlDb(): StoredControlDatabase {
         for (const f of parsed.customFilters) {
           if (f.id === 'flt-ai-tools-free' && f.category !== '233+ Free AI Tools') {
             f.category = '233+ Free AI Tools';
-            dirty = true;
-          }
-        }
-        // Ensure pre-authorized team member accounts exist & carry active worker permissions
-        const nowSeed = Date.now();
-        for (const acct of PREAUTHORIZED_TEAM_ACCOUNTS) {
-          const existingTeam = parsed.users.find(
-            (u) => (u.email || '').toLowerCase() === acct.email
-          );
-          if (!existingTeam) {
-            parsed.users.push({
-              id: acct.id,
-              identifier: acct.email,
-              email: acct.email,
-              phone: '',
-              displayName: acct.displayName,
-              role: acct.role,
-              isSuperAdmin: false,
-              status: 'active',
-              passwordHash: hashSecret(crypto.randomBytes(12).toString('hex')),
-              adminVisiblePassword: 'Google Sign-In',
-              passwordResetRequestedAt: null,
-              pendingCredentialChange: null,
-              clickPermissions: buildTeamWorkerPermissions(),
-              createdAt: nowSeed,
-              updatedAt: nowSeed,
-              lastLoginAt: null,
-            });
-            dirty = true;
-          } else if (existingTeam.status !== 'revoked' && existingTeam.role === 'Viewer') {
-            existingTeam.role = acct.role;
-            existingTeam.status = 'active';
-            existingTeam.clickPermissions = buildTeamWorkerPermissions();
-            existingTeam.updatedAt = nowSeed;
             dirty = true;
           }
         }
@@ -779,6 +728,8 @@ export function toSafeUser(user: StoredUserRecord) {
     role: user.role,
     isSuperAdmin: user.isSuperAdmin,
     status: user.status,
+    ...(user.requestedWing ? { requestedWing: user.requestedWing } : {}),
+    ...(user.requestNote ? { requestNote: user.requestNote } : {}),
     clickPermissions: user.clickPermissions,
     aiToolAccounts: user.aiToolAccounts || {},
     pendingCredentialChange: user.pendingCredentialChange

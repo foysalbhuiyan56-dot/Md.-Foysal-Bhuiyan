@@ -220,7 +220,10 @@ async function apiJson<T>(
   throw new Error('সার্ভার API পাওয়া যায়নি।');
 }
 
-async function exchangeUserGoogleSession(idToken: string): Promise<{
+async function exchangeUserGoogleSession(
+  idToken: string,
+  options?: { requestedWing?: string; requestNote?: string }
+): Promise<{
   user: SafeAuthUser;
   token: string;
   enabledTools: EnabledWorkspaceTools;
@@ -237,7 +240,11 @@ async function exchangeUserGoogleSession(idToken: string): Promise<{
       accessFilters?: AccessFilterRecord[];
     }>('/api/auth/user/google', {
       method: 'POST',
-      body: JSON.stringify({ idToken }),
+      body: JSON.stringify({
+        idToken,
+        ...(options?.requestedWing ? { requestedWing: options.requestedWing } : {}),
+        ...(options?.requestNote ? { requestNote: options.requestNote } : {}),
+      }),
       timeoutMs: 4000,
     });
     if (res.token) setStoredAuthToken(res.token);
@@ -317,18 +324,26 @@ export async function bootstrapAuthState(options?: {
   };
 }
 
-export async function loginUserWithGoogle(): Promise<{
+export async function loginUserWithGoogle(options?: {
+  requestedWing?: string;
+  requestNote?: string;
+}): Promise<{
   user: SafeAuthUser;
   enabledTools: EnabledWorkspaceTools;
   customFilters: AdminCustomFilter[];
   accessFilters?: AccessFilterRecord[];
 }> {
-  const fbRes = await signInGoogleWithFirestore('user');
-  const bridged = await exchangeUserGoogleSession(fbRes.idToken);
+  const fbRes = await signInGoogleWithFirestore('user', options);
+  const bridged = await exchangeUserGoogleSession(fbRes.idToken, options);
   if (bridged) {
-    cacheOfflineUserSession(bridged.user, bridged.enabledTools, bridged.customFilters);
+    // Prefer Firestore status/permissions when Express and Firestore both exist, unless Express is already updated
+    const mergedUser: SafeAuthUser =
+      fbRes.user.status === 'active' || bridged.user.status !== 'active'
+        ? fbRes.user
+        : bridged.user;
+    cacheOfflineUserSession(mergedUser, bridged.enabledTools, bridged.customFilters);
     return {
-      user: bridged.user,
+      user: mergedUser,
       enabledTools: bridged.enabledTools,
       customFilters: bridged.customFilters,
       accessFilters: bridged.accessFilters || [],
@@ -445,6 +460,8 @@ export async function registerAccessRequest(params: {
   email: string;
   phone: string;
   password: string;
+  requestedWing?: string;
+  requestNote?: string;
 }): Promise<{
   instantSignIn?: boolean;
   pending: boolean;
@@ -724,9 +741,18 @@ export async function fetchAdminOverview(includeAdminLogs = false): Promise<Admi
 
   if (fbSnap) {
     const userMap = new Map<string, AdminManagedUser>();
-    for (const u of base.users) userMap.set(u.id, u);
+    const emailToId = new Map<string, string>();
+    for (const u of base.users) {
+      userMap.set(u.id, u);
+      if (u.email) emailToId.set(u.email.toLowerCase(), u.id);
+    }
     for (const fu of fbSnap.users) {
-      if (!userMap.has(fu.id)) userMap.set(fu.id, fu);
+      const matchedId = fu.email ? emailToId.get(fu.email.toLowerCase()) : undefined;
+      if (matchedId && matchedId !== fu.id) {
+        userMap.delete(matchedId);
+      }
+      userMap.set(fu.id, fu);
+      if (fu.email) emailToId.set(fu.email.toLowerCase(), fu.id);
     }
 
     const reqMap = new Map<string, WingAccessRequest>();
@@ -998,13 +1024,19 @@ export async function fetchMyAccessRequests(): Promise<{ requests: WingAccessReq
 
 export async function adminResolveWingAccessRequest(
   requestId: string,
-  decision: 'approve' | 'reject' | 'revoke'
+  decision: 'approve' | 'reject' | 'revoke',
+  overrides?: {
+    role?: EmployeeRole;
+    clickPermissions?: Record<ClickPermissionKey, boolean>;
+  }
 ): Promise<{ resolved: boolean; request: WingAccessRequest; user: SafeAuthUser | null }> {
-  const fbResolved = await adminResolveRequestInFirestore(requestId, decision).catch(() => false);
+  const fbResolved = await adminResolveRequestInFirestore(requestId, decision, overrides).catch(
+    () => false
+  );
   try {
     return await apiJson(`/api/admin/access-requests/${encodeURIComponent(requestId)}/resolve`, {
       method: 'POST',
-      body: JSON.stringify({ decision }),
+      body: JSON.stringify({ decision, ...(overrides || {}) }),
     });
   } catch (err) {
     if (fbResolved) {
